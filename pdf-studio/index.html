@@ -1,0 +1,2891 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>CanvaPDF &amp; pdfFiller Pro Studio - Local Vector Engine</title>
+
+    <!-- Tailwind (Play CDN — לפרודקשן מומלץ לבנות CSS סטטי) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- ספריות ליבה: גרסאות נעולות + SRI (הקובץ חסום אם שונה ב-CDN) -->
+    <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"
+            integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"
+            integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"
+            integrity="sha384-2p6U+1mmqF10USehFeRiyG2ESG9FwIqN+jxULn5w9jjQIihSn9Pt13dVCn/Hawjn" crossorigin="anonymous"></script>
+    <!-- Tesseract (OCR) נטען בעצלתיים רק כשצריך אותו — חוסך ~עשרות MB בטעינה ראשונה -->
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Caveat:wght@600;700&family=Frank+Ruhl+Libre:wght@400;700&family=Heebo:wght@300;400;500;600;700&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.1/css/all.min.css"
+          integrity="sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g" crossorigin="anonymous">
+
+    <style>
+        body {
+            font-family: 'Heebo', sans-serif;
+            background-color: #f3f4f6;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .sig-font { font-family: 'Caveat', 'Heebo', cursive; }
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: #e5e7eb; }
+        ::-webkit-scrollbar-thumb { background: #9ca3af; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+
+        #pageContainer {
+            position: relative;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.12), 0 10px 10px -5px rgba(0, 0, 0, 0.05);
+            background: white;
+            flex-shrink: 0;
+            touch-action: pan-x pan-y;
+        }
+        #baseCanvas { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 0; }
+        #textOverlayLayer { position: absolute; inset: 0; z-index: 10; }
+        #objectsOverlayLayer { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
+        #eraserCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 30; touch-action: none; }
+        #pageContainer.mode-erase #eraserCanvas { pointer-events: auto; cursor: none; }
+        #pageContainer.mode-erase #textOverlayLayer,
+        #pageContainer.mode-place #textOverlayLayer { pointer-events: none; }
+        #pageContainer.mode-place { cursor: crosshair; touch-action: none; }
+
+        /* שדות טקסט ניתנים לעריכה */
+        .pdf-span-node {
+            position: absolute;
+            cursor: text;
+            border-radius: 2px;
+            white-space: pre;
+            line-height: 1.1;
+            outline: none;
+            z-index: 2;
+            unicode-bidi: plaintext;
+            user-select: text;
+            -webkit-user-select: text;
+            caret-color: #7c3aed;
+            transition: background-color 0.1s, box-shadow 0.1s;
+        }
+        .pdf-span-node:hover { background-color: rgba(139, 92, 246, 0.14); box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.45); }
+        .pdf-span-node:focus { box-shadow: 0 0 0 2px #7c3aed, 0 4px 12px rgba(124, 58, 237, 0.25); z-index: 3; }
+        .pdf-span-node:focus:not(.modified) { background-color: rgba(255,255,255,0.0); }
+        .pdf-span-node.modified { box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.5); }
+        .pdf-span-node.ai-detected-field { background-color: rgba(59, 130, 246, 0.10); box-shadow: 0 0 0 1.5px #3b82f6; }
+        .pdf-span-node.ai-detected-field.modified { background-color: inherit; }
+        .edit-mask { position: absolute; z-index: 1; pointer-events: none; }
+
+        /* אובייקטים ממוקמים */
+        .placed-item {
+            position: absolute;
+            pointer-events: auto;
+            cursor: move;
+            border: 1px dashed transparent;
+            touch-action: none;
+            box-sizing: border-box;
+        }
+        .placed-item:hover, .placed-item.selected-item { border-color: #7c3aed; }
+        .placed-text .pt-edit { white-space: pre; line-height: 1.25; outline: none; min-width: 1em; }
+        .placed-text .pt-edit:focus { cursor: text; user-select: text; -webkit-user-select: text; caret-color: #7c3aed; }
+        .placed-item.placed-text:focus-within { background: rgba(255,255,255,0.85); border-style: solid; }
+        .placed-item img { width: 100%; height: 100%; object-fit: fill; pointer-events: none; -webkit-user-drag: none; }
+        .placed-item .del-item-btn, .placed-item .resize-handle { display: none; }
+        .placed-item:hover .del-item-btn, .placed-item.selected-item .del-item-btn { display: flex; }
+        .placed-item.selected-item .resize-handle, .placed-item:hover .resize-handle { display: block; }
+        .del-item-btn {
+            position: absolute; top: -11px; left: -11px; width: 22px; height: 22px; border-radius: 9999px;
+            background: #ef4444; color: white; font-size: 11px; align-items: center; justify-content: center;
+            cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.2); border: 0; z-index: 2;
+        }
+        .resize-handle {
+            position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; border-radius: 3px;
+            background: #7c3aed; border: 2px solid white; cursor: nwse-resize; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+        }
+        .draw-preview { position: absolute; z-index: 40; pointer-events: none; border: 1.5px dashed #7c3aed; }
+
+        #magicCursor {
+            position: fixed; pointer-events: none; border: 2px solid #8b5cf6;
+            background: radial-gradient(circle, rgba(139,92,246,0.28) 0%, rgba(236,72,153,0.12) 100%);
+            border-radius: 9999px; transform: translate(-50%, -50%); z-index: 9999; display: none;
+            box-shadow: 0 0 12px rgba(139, 92, 246, 0.45);
+        }
+        .tool-btn.active {
+            background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+            color: white !important;
+            box-shadow: 0 2px 8px rgba(124, 58, 237, 0.35);
+        }
+        .tool-btn.active i { color: white !important; }
+        #ctxControls.disabled { opacity: .45; pointer-events: none; }
+        .thumb-card.current { border-color: #7c3aed; background: rgba(245, 243, 255, .7); }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .spinner { width: 28px; height: 28px; border: 3px solid #ddd6fe; border-top-color: #7c3aed; border-radius: 9999px; animation: spin .8s linear infinite; }
+    </style>
+</head>
+<body class="h-screen flex flex-col text-gray-800">
+
+    <div id="magicCursor"></div>
+
+    <!-- שגיאה קריטית (ספריות לא נטענו) -->
+    <div id="fatalBanner" class="hidden fixed inset-0 z-[100] bg-white/95 flex items-center justify-center p-6 text-center">
+        <div class="max-w-md">
+            <i class="fa-solid fa-triangle-exclamation text-4xl text-red-500 mb-3"></i>
+            <h2 class="font-bold text-lg mb-2">לא ניתן להפעיל את העורך</h2>
+            <p id="fatalText" class="text-sm text-gray-600"></p>
+            <button onclick="location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold">טען מחדש</button>
+        </div>
+    </div>
+
+    <!-- שכבת עבודה (Busy) -->
+    <div id="busyOverlay" class="hidden fixed inset-0 z-[90] bg-black/20 backdrop-blur-[1px] flex items-center justify-center">
+        <div class="bg-white rounded-2xl shadow-xl px-6 py-4 flex items-center gap-3">
+            <div class="spinner"></div>
+            <span id="busyText" class="text-sm font-medium text-gray-700">מעבד...</span>
+        </div>
+    </div>
+
+    <!-- HEADER -->
+    <header class="h-14 bg-white border-b border-gray-200 px-3 flex items-center justify-between gap-2 z-40 shadow-sm">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-tr from-violet-600 via-purple-600 to-fuchsia-500 flex items-center justify-center text-white shadow-md">
+                <i class="fa-solid fa-wand-magic-sparkles text-base"></i>
+            </div>
+            <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                    <h1 class="font-bold text-sm text-gray-900 tracking-tight truncate">CanvaPDF &amp; pdfFiller Pro</h1>
+                    <span class="hidden sm:inline text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">100% מקומי • וקטורי</span>
+                </div>
+                <p id="docTitleDisplay" class="text-[11px] text-gray-500 truncate max-w-[160px] sm:max-w-[260px]">טוען מסמך...</p>
+            </div>
+        </div>
+
+        <div class="hidden md:flex items-center gap-1.5 bg-gray-100 p-1 rounded-xl border border-gray-200 overflow-x-auto">
+            <button id="btnUndo" title="ביטול פעולה (Ctrl+Z)" class="px-2.5 py-1.5 rounded-lg text-gray-600 hover:bg-white hover:text-gray-900 disabled:opacity-40 transition text-xs" disabled>
+                <i class="fa-solid fa-rotate-right"></i>
+            </button>
+            <button id="btnRedo" title="בצע שוב (Ctrl+Y)" class="px-2.5 py-1.5 rounded-lg text-gray-600 hover:bg-white hover:text-gray-900 disabled:opacity-40 transition text-xs" disabled>
+                <i class="fa-solid fa-rotate-left"></i>
+            </button>
+            <div class="h-4 w-[1px] bg-gray-300 mx-0.5"></div>
+            <button id="btnAutoDetect" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition flex items-center gap-1.5 whitespace-nowrap" title="סימון שדות מספריים ותאריכים">
+                <i class="fa-solid fa-microchip"></i><span class="hidden lg:inline">זיהוי שדות</span>
+            </button>
+            <button id="btnWordMergeLines" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition flex items-center gap-1.5 whitespace-nowrap" title="איחוד מילים באותה שורה לעריכה רציפה (לעמוד הנוכחי)">
+                <i class="fa-solid fa-file-word"></i><span id="btnWordMergeLabel" class="hidden lg:inline">עריכת שורות</span>
+            </button>
+            <button id="btnRunOcr" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition flex items-center gap-1.5 whitespace-nowrap" title="זיהוי טקסט מתמונה / PDF סרוק (מקומי)">
+                <i class="fa-solid fa-eye"></i><span id="btnRunOcrLabel" class="hidden lg:inline">OCR</span>
+            </button>
+            <button id="btnTogglePages" class="px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 hover:bg-white transition flex items-center gap-1.5 whitespace-nowrap">
+                <i class="fa-solid fa-layer-group text-purple-600"></i><span class="hidden lg:inline">ניהול עמודים</span>
+            </button>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+            <label class="cursor-pointer px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-medium transition flex items-center gap-1.5 border border-gray-300">
+                <i class="fa-solid fa-file-arrow-up text-purple-600"></i>
+                <span class="hidden sm:inline">העלה PDF / תמונה</span>
+                <input type="file" id="pdfUploadInput" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp" class="hidden">
+            </label>
+            <label class="cursor-pointer px-2.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-medium transition hidden sm:flex items-center gap-1.5 border border-gray-300" title="מיזוג קובץ PDF נוסף לסוף המסמך">
+                <i class="fa-solid fa-file-circle-plus text-indigo-600"></i>
+                <span>מזג PDF</span>
+                <input type="file" id="pdfMergeInput" accept="application/pdf,.pdf" class="hidden">
+            </label>
+            <label class="hidden lg:flex items-center gap-1 text-[11px] text-gray-600 cursor-pointer" title="משטח (רסטר) כל עמוד ערוך כדי שהטקסט הישן לא יישאר בקובץ">
+                <input type="checkbox" id="exportSecure" class="accent-violet-600">
+                <span>ייצוא מאובטח</span>
+            </label>
+            <button id="btnExportPdf" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white text-xs font-semibold shadow-sm transition flex items-center gap-1.5" title="ייצוא (Ctrl+S)">
+                <i class="fa-solid fa-download"></i><span>ייצוא PDF</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- CONTEXT TOOLBAR -->
+    <div id="contextToolbar" class="h-12 bg-white border-b border-gray-200 px-4 flex items-center justify-between gap-3 z-30 text-xs overflow-x-auto">
+        <div id="ctxControls" class="flex items-center gap-2.5 shrink-0 disabled">
+            <span class="text-gray-400 font-medium flex items-center gap-1">
+                <i class="fa-solid fa-sliders text-purple-600"></i><span>הגדרות שדה:</span>
+            </span>
+            <div class="flex items-center bg-gray-100 rounded-lg p-0.5 border border-gray-200" title="עיגון הטקסט כשהוא מתארך (למשל 10 → 1000)">
+                <button data-align="right" class="align-btn px-2 py-1 rounded-md text-gray-600" title="עיגון לימין (עברית ועמודות מספרים)">ימין</button>
+                <button data-align="left" class="align-btn px-2 py-1 rounded-md text-gray-600" title="עיגון לשמאל">שמאל</button>
+                <button data-align="center" class="align-btn px-2 py-1 rounded-md text-gray-600" title="מרכוז">מרכז</button>
+                <button data-align="fit" class="align-btn px-2 py-1 rounded-md text-gray-600" title="כיווץ רוחב לשמירה על גבולות התא">התאם לתא</button>
+            </div>
+            <div class="h-4 w-[1px] bg-gray-200"></div>
+            <div class="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
+                <span class="text-gray-500">גופן:</span>
+                <select id="ctxFontFamily" class="bg-transparent font-medium text-gray-800 focus:outline-none cursor-pointer">
+                    <option value="sans">רגיל (Arial / Heebo)</option>
+                    <option value="serif">סריף (David / Frank)</option>
+                    <option value="rubik">עגול (Rubik)</option>
+                    <option value="mono">קבוע (Courier)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
+                <span class="text-gray-500">גודל:</span>
+                <input type="number" id="ctxFontSize" step="0.5" min="4" max="96" value="11" class="w-12 bg-transparent font-semibold text-center focus:outline-none">
+            </div>
+            <button id="ctxBoldBtn" class="w-7 h-7 rounded-lg border border-gray-200 hover:bg-gray-100 font-bold text-gray-700 flex items-center justify-center" title="הדגשה">B</button>
+            <div class="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
+                <span class="text-gray-500">צבע דיו:</span>
+                <input type="color" id="ctxTextColor" value="#111827" class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent">
+                <button id="ctxResetColor" class="text-[10px] text-purple-600 hover:underline font-medium" title="החזר לצבע המקורי שנדגם מהקובץ">מקורי</button>
+            </div>
+            <div class="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
+                <span class="text-gray-500">רקע תא:</span>
+                <input type="color" id="ctxBgColor" value="#ffffff" class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent">
+            </div>
+            <button id="ctxResetField" class="px-2 py-1 rounded-lg border border-gray-200 hover:bg-red-50 hover:text-red-600 text-gray-600" title="בטל את כל השינויים בשדה זה">
+                <i class="fa-solid fa-arrow-rotate-left"></i> שחזר מקור
+            </button>
+        </div>
+        <div class="hidden md:flex items-center gap-2 text-[11px] text-gray-500 shrink-0">
+            <span id="overflowBadge" class="hidden px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200" title="הטקסט החדש חורג לשדה הסמוך">
+                <i class="fa-solid fa-triangle-exclamation"></i> חורג לתא שכן — נסה "התאם לתא"
+            </span>
+            <span class="px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-mono" id="detectedFontLabel">פונט: —</span>
+            <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-600 font-mono" id="detectedSpacingLabel">עיגון: —</span>
+        </div>
+    </div>
+
+    <!-- WORKSPACE -->
+    <div class="flex-1 flex overflow-hidden">
+        <aside class="w-16 sm:w-20 bg-white border-l border-gray-200 flex flex-col items-center py-2.5 gap-1.5 z-30 shrink-0 overflow-y-auto">
+            <button data-tool="text-edit" class="tool-btn active w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition">
+                <i class="fa-solid fa-i-cursor text-base"></i><span class="text-[10px] font-medium">ערוך טקסט</span>
+            </button>
+            <button data-tool="magic-eraser" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition relative">
+                <i class="fa-solid fa-eraser text-base"></i><span class="text-[10px] font-medium">מחק קסם</span>
+                <span class="absolute top-1 left-1 w-2 h-2 rounded-full bg-fuchsia-500"></span>
+            </button>
+            <button data-tool="add-text" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition">
+                <i class="fa-solid fa-font text-base"></i><span class="text-[10px] font-medium">הוסף טקסט</span>
+            </button>
+            <button data-tool="signature" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition">
+                <i class="fa-solid fa-signature text-base text-indigo-600"></i><span class="text-[10px] font-medium">חתימה</span>
+            </button>
+            <button data-tool="add-date" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition">
+                <i class="fa-regular fa-calendar-check text-base"></i><span class="text-[10px] font-medium">תאריך</span>
+            </button>
+            <button data-tool="add-check" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition">
+                <i class="fa-solid fa-check text-base text-emerald-600"></i><span class="text-[10px] font-medium">סימון ✓</span>
+            </button>
+            <button data-tool="add-circle" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition" title="לחץ או גרור">
+                <i class="fa-regular fa-circle text-base text-blue-600"></i><span class="text-[10px] font-medium">הקף בעיגול</span>
+            </button>
+            <button data-tool="highlight" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition" title="לחץ או גרור">
+                <i class="fa-solid fa-highlighter text-base text-amber-500"></i><span class="text-[10px] font-medium">מרקר</span>
+            </button>
+            <button data-tool="blackout" class="tool-btn w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition" title="השחרה אמיתית: העמוד ישוטח בייצוא והמידע יימחק">
+                <i class="fa-solid fa-square text-base text-gray-900"></i><span class="text-[10px] font-medium">השחרה</span>
+            </button>
+            <label class="cursor-pointer w-14 py-2 rounded-xl flex flex-col items-center gap-0.5 text-gray-600 hover:bg-gray-100 transition" title="הוסף תמונה או חותמת">
+                <i class="fa-regular fa-image text-base text-teal-600"></i><span class="text-[10px] font-medium">תמונה/חותמת</span>
+                <input type="file" id="imageStampInput" accept="image/png,image/jpeg,image/webp" class="hidden">
+            </label>
+            <div id="eraserSettingsPanel" class="hidden w-full px-1.5 pt-2 border-t border-gray-200 flex flex-col items-center gap-1">
+                <span class="text-[9px] text-gray-500 font-semibold">גודל מברשת</span>
+                <input type="range" id="brushSizeSlider" min="6" max="50" value="18" class="w-14 accent-purple-600 cursor-pointer">
+                <span id="brushSizeLabel" class="text-[10px] font-mono text-purple-700">18px</span>
+            </div>
+        </aside>
+
+        <div id="pageManagerPanel" class="hidden w-52 bg-gray-50 border-l border-gray-200 flex flex-col z-20 shrink-0">
+            <div class="p-2.5 border-b border-gray-200 flex items-center justify-between bg-white">
+                <span class="text-xs font-bold text-gray-700">עמודי המסמך</span>
+                <button id="btnClosePages" class="text-gray-400 hover:text-gray-700 text-xs" aria-label="סגור"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="pageThumbnailsList" class="flex-1 overflow-y-auto p-2.5 space-y-2.5"></div>
+        </div>
+
+        <main id="viewportArea" class="flex-1 overflow-auto bg-gray-200/80 p-6 sm:p-10 flex justify-center items-start relative">
+            <div id="pageContainer" class="rounded-sm">
+                <canvas id="baseCanvas"></canvas>
+                <div id="textOverlayLayer"></div>
+                <div id="objectsOverlayLayer"></div>
+                <canvas id="eraserCanvas"></canvas>
+            </div>
+
+            <div class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur border border-gray-300 shadow-lg rounded-2xl px-4 py-2 flex items-center gap-4 z-40 text-xs">
+                <div class="flex items-center gap-2">
+                    <button id="btnPrevPage" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center disabled:opacity-30" disabled aria-label="עמוד קודם"><i class="fa-solid fa-chevron-right"></i></button>
+                    <span id="pageIndicator" class="font-semibold text-gray-700 min-w-[56px] text-center">– / –</span>
+                    <button id="btnNextPage" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center disabled:opacity-30" disabled aria-label="עמוד הבא"><i class="fa-solid fa-chevron-left"></i></button>
+                </div>
+                <div class="h-4 w-[1px] bg-gray-300"></div>
+                <div class="flex items-center gap-2">
+                    <button id="btnZoomOut" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="הקטן"><i class="fa-solid fa-minus"></i></button>
+                    <span id="zoomLevelText" class="font-mono font-semibold text-gray-700 min-w-[44px] text-center">135%</span>
+                    <button id="btnZoomIn" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="הגדל"><i class="fa-solid fa-plus"></i></button>
+                    <button id="btnZoomFit" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center" title="התאם לרוחב"><i class="fa-solid fa-arrows-left-right-to-line"></i></button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- SIGNATURE MODAL -->
+    <div id="signatureModal" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-200">
+            <div class="px-4 py-3 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+                <h3 class="font-bold text-sm text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-signature text-indigo-600"></i><span>יצירת חתימה דיגיטלית</span>
+                </h3>
+                <button id="btnCloseSigModal" class="text-gray-400 hover:text-gray-700" aria-label="סגור"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="flex border-b border-gray-200 text-xs font-semibold">
+                <button data-sigtab="draw" class="sig-tab flex-1 py-2.5 border-b-2 border-indigo-600 text-indigo-600 bg-indigo-50/40">ציור חתימה</button>
+                <button data-sigtab="type" class="sig-tab flex-1 py-2.5 text-gray-500 hover:text-gray-800">הקלדת שם</button>
+            </div>
+            <div class="p-4">
+                <div id="sigTabDraw">
+                    <div class="border-2 border-dashed border-gray-300 rounded-xl bg-gray-50 relative overflow-hidden">
+                        <canvas id="sigPadCanvas" class="block w-full h-36 cursor-crosshair touch-none"></canvas>
+                        <span id="sigPadHint" class="absolute inset-0 flex items-center justify-center text-gray-300 text-sm pointer-events-none">חתום כאן</span>
+                        <button id="btnClearSig" class="absolute bottom-2 left-2 text-[11px] px-2 py-1 rounded bg-white border border-gray-300 text-gray-600 hover:bg-gray-100">נקה</button>
+                    </div>
+                </div>
+                <div id="sigTabType" class="hidden space-y-3">
+                    <input type="text" id="sigTypeInput" maxlength="60" placeholder="הקלד שם מלא לחתימה..." class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm focus:outline-none focus:border-indigo-500">
+                    <div id="sigTypePreview" class="h-24 rounded-xl border border-gray-200 bg-gray-50 flex items-center justify-center sig-font text-4xl text-blue-900 overflow-hidden whitespace-nowrap">ישראל ישראלי</div>
+                </div>
+                <div class="mt-3 flex items-center justify-between text-xs">
+                    <span class="text-gray-500">צבע דיו לחתימה:</span>
+                    <div class="flex items-center gap-2">
+                        <button data-sigcolor="#1e3a8a" class="sig-color-btn w-6 h-6 rounded-full bg-blue-900 ring-2 ring-offset-1 ring-blue-900" aria-label="כחול"></button>
+                        <button data-sigcolor="#111827" class="sig-color-btn w-6 h-6 rounded-full bg-gray-900" aria-label="שחור"></button>
+                        <button data-sigcolor="#047857" class="sig-color-btn w-6 h-6 rounded-full bg-emerald-700" aria-label="ירוק"></button>
+                    </div>
+                </div>
+            </div>
+            <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+                <button id="btnCancelSig" class="px-3 py-1.5 rounded-xl text-xs font-medium text-gray-600 hover:bg-gray-200">ביטול</button>
+                <button id="btnInsertSig" class="px-4 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">הוסף למסמך</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toastBanner" role="status" aria-live="polite" class="fixed top-16 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-xl opacity-0 pointer-events-none transition-opacity duration-200 z-[95] flex items-center gap-2 max-w-[90vw]">
+        <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400"></i>
+        <span id="toastText">פעולה בוצעה</span>
+    </div>
+
+<script>
+'use strict';
+(() => {
+/* =====================================================================
+ * קבועים ותצורה
+ * ===================================================================== */
+const CDN = 'https://cdn.jsdelivr.net/npm/';
+const PDFJS_BASE = CDN + 'pdfjs-dist@3.11.174/';
+const TESSERACT = {
+    src: CDN + 'tesseract.js@5.1.1/dist/tesseract.min.js',
+    integrity: 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'
+};
+// קבצי גופן להטמעה וקטורית (עברית + לטינית). fontsource מגיש קבצי npm כפי שהם.
+const FONT_PKG = {
+    sans:  { pkg: 'heebo', ver: '5.3.1' },
+    serif: { pkg: 'frank-ruhl-libre', ver: '5.3.1' },
+    rubik: { pkg: 'rubik', ver: '5.3.1' },
+    mono:  { pkg: 'heebo', ver: '5.3.1' }
+};
+const fontUrl = (family, script, weight) => {
+    const f = FONT_PKG[family] || FONT_PKG.sans;
+    return `${CDN}@fontsource/${f.pkg}@${f.ver}/files/${f.pkg}-${script}-${weight}-normal.woff`;
+};
+
+const CFG = {
+    ZOOM_STEPS: [0.5, 0.67, 0.8, 1, 1.15, 1.35, 1.5, 1.75, 2, 2.5, 3],
+    MAX_CANVAS_PIXELS: 14e6,       // הגבלת זיכרון לקנבס התצוגה
+    HISTORY_LIMIT: 60,
+    COMMIT_DEBOUNCE_MS: 600,
+    MAX_FILE_MB: 150,
+    MAX_IMAGE_DIM: 4000,
+    OCR_SCALE: 2,
+    OCR_MIN_CONFIDENCE: 40,
+    EXPORT_SCALE: 2.5,             // רזולוציית טלאי מחק-קסם בייצוא
+    FLATTEN_DPI: 200,              // רזולוציית שיטוח עמוד (השחרה / ייצוא מאובטח)
+    SPAN_LINE_HEIGHT: 1.1,
+    ITEM_LINE_HEIGHT: 1.25,
+    ITEM_PAD_X: 3, ITEM_PAD_Y: 1,  // ביחידות PDF
+    MASK_TOP: 0.9, MASK_BOTTOM: 0.22, // ריבוע הכיסוי ביחס ל-baseline (בגובה הגופן)
+    LIB_WAIT_MS: 15000
+};
+
+const HEB_RE = /[֐-׿יִ-ﭏ]/;
+const IGNORABLE_RE = /[​-‏‪-‮⁦-⁩­﻿]/;
+const PLACE_TOOLS = new Set(['add-text', 'add-date', 'add-check', 'add-circle', 'highlight', 'blackout']);
+const DRAW_TOOLS = new Set(['add-circle', 'highlight', 'blackout']);
+const TEXT_KINDS = new Set(['text', 'date']);
+const ASPECT_KINDS = new Set(['signature', 'image', 'check']);
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+
+const PLAINTEXT_ONLY = (() => {
+    try { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only'; }
+    catch { return false; }
+})();
+const EDITABLE_MODE = PLAINTEXT_ONLY ? 'plaintext-only' : 'true';
+
+/* =====================================================================
+ * עזרים
+ * ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const round2 = (v) => Math.round(v * 100) / 100;
+const deepClone = (o) => (typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)));
+const safeHex = (c, fallback = '#111827') => (HEX_RE.test(c || '') ? c.toLowerCase() : fallback);
+const isHebCp = (cp) => (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0xFB1D && cp <= 0xFB4F);
+const rgbToHex = (r, g, b) => '#' + [r, g, b].map(x => clamp(Math.round(x), 0, 255).toString(16).padStart(2, '0')).join('');
+const isEditableEl = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function cssFont(family) {
+    if (family === 'serif') return "'Frank Ruhl Libre', 'David', serif";
+    if (family === 'rubik') return "'Rubik', sans-serif";
+    if (family === 'mono') return "'Courier New', monospace";
+    return "'Heebo', 'Assistant', Arial, sans-serif";
+}
+
+function hexToPdfRgb(hex) {
+    const n = parseInt(safeHex(hex).slice(1), 16);
+    return PDFLib.rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+function loadScript(src, integrity) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        if (integrity) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('טעינת ספרייה נכשלה: ' + src.split('/').slice(-1)[0]));
+        document.head.appendChild(s);
+    });
+}
+
+function canvasToBytes(canvas, type = 'image/png', quality) {
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(async (blob) => {
+            if (!blob) return reject(new Error('המרת תמונה נכשלה'));
+            resolve(new Uint8Array(await blob.arrayBuffer()));
+        }, type, quality);
+    });
+}
+
+function decodeImage(blob) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('קובץ התמונה פגום או לא נתמך')); };
+        img.src = url;
+    });
+}
+
+/** מצייר תמונה לקנבס (הדפדפן מיישם EXIF orientation) ומגביל ממדים */
+function imageToCanvas(img, maxDim) {
+    let w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) throw new Error('תמונה ריקה');
+    const f = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, 0, 0, w, h);
+    return c;
+}
+
+async function sniffFileKind(file) {
+    const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+    const str = String.fromCharCode(...head);
+    if (str.includes('%PDF-')) return 'pdf';
+    if (head[0] === 0x89 && head[1] === 0x50) return 'image';             // PNG
+    if (head[0] === 0xFF && head[1] === 0xD8) return 'image';             // JPEG
+    if (str.startsWith('RIFF') && str.slice(8, 12) === 'WEBP') return 'image';
+    if ((file.type || '').startsWith('image/')) return 'image';
+    return null;
+}
+
+/** כיוון בסיס לפי התו החזק הראשון — זהה ל-unicode-bidi: plaintext בדפדפן */
+function firstStrongRtl(text, fallback = false) {
+    for (const ch of text || '') {
+        const t = Bidi.type(ch);
+        if (t === 'R') return true;
+        if (t === 'L') return false;
+    }
+    return fallback;
+}
+
+function invertMatrix([a, b, c, d, e, f]) {
+    const det = a * d - b * c;
+    if (Math.abs(det) < 1e-12) return [1, 0, 0, 1, 0, 0];
+    return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+
+function rectsOverlap(a, b, pad = 0) {
+    return a[0] < b[2] - pad && a[2] > b[0] + pad && a[1] < b[3] - pad && a[3] > b[1] + pad;
+}
+
+/* =====================================================================
+ * Bidi — סידור חזותי של טקסט מעורב עברית/מספרים/לטינית לציור ב-PDF
+ * (קירוב של אלגוריתם Unicode Bidi: כללים W4–W7, N1–N2, I1–I2, L2, L4)
+ * ===================================================================== */
+const Bidi = {
+    MIRROR: { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«' },
+    type(ch) {
+        const c = ch.codePointAt(0);
+        if (isHebCp(c) || (c >= 0x0600 && c <= 0x06FF)) return 'R';
+        if (c >= 48 && c <= 57) return 'EN';
+        if (ch === '+' || ch === '-') return 'ES';
+        if ('#$%°₪€£¥¢‰'.includes(ch)) return 'ET';
+        if (ch === '.' || ch === ',' || ch === ':' || ch === '/' || ch === ' ') return ch === ' ' ? 'WS' : 'CS';
+        if (/\s/.test(ch)) return 'WS';
+        if (/[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/.test(ch)) return 'L';
+        return 'ON';
+    },
+    reorder(text, baseRtl) {
+        const chars = Array.from(text);
+        const n = chars.length;
+        if (!n) return '';
+        const t = chars.map(ch => this.type(ch));
+        const base = baseRtl ? 'R' : 'L';
+        // W4: מפריד יחיד בין שני מספרים
+        for (let i = 1; i < n - 1; i++) {
+            if ((t[i] === 'ES' || t[i] === 'CS') && t[i - 1] === 'EN' && t[i + 1] === 'EN') t[i] = 'EN';
+        }
+        // W5: סימני מטבע/אחוז צמודים למספר
+        for (let i = 0; i < n; i++) {
+            if (t[i] !== 'ET') continue;
+            let j = i; while (j < n && t[j] === 'ET') j++;
+            if ((i > 0 && t[i - 1] === 'EN') || (j < n && t[j] === 'EN')) for (let k = i; k < j; k++) t[k] = 'EN';
+            i = j - 1;
+        }
+        // W6
+        for (let i = 0; i < n; i++) if (t[i] === 'ES' || t[i] === 'ET' || t[i] === 'CS') t[i] = 'ON';
+        // W7: מספר אחרי טקסט לטיני → L
+        let lastStrong = base;
+        for (let i = 0; i < n; i++) {
+            if (t[i] === 'L' || t[i] === 'R') lastStrong = t[i];
+            else if (t[i] === 'EN' && lastStrong === 'L') t[i] = 'L';
+        }
+        // N1/N2: ניטרליים מקבלים כיוון מהסביבה
+        const strongOf = (x) => (x === 'L' ? 'L' : (x === 'R' || x === 'EN') ? 'R' : null);
+        for (let i = 0; i < n; i++) {
+            if (t[i] !== 'ON' && t[i] !== 'WS') continue;
+            let j = i; while (j < n && (t[j] === 'ON' || t[j] === 'WS')) j++;
+            const before = i > 0 ? strongOf(t[i - 1]) : base;
+            const after = j < n ? strongOf(t[j]) : base;
+            const dir = before === after ? before : base;
+            for (let k = i; k < j; k++) t[k] = dir === 'L' ? 'NL' : 'NR';
+            i = j - 1;
+        }
+        // I1/I2: רמות
+        const baseLevel = baseRtl ? 1 : 0;
+        const levels = t.map(x => {
+            const isR = x === 'R' || x === 'NR';
+            const isEN = x === 'EN';
+            if (baseLevel === 0) return isR ? 1 : isEN ? 2 : 0;
+            return isR ? 1 : 2;
+        });
+        // L1: רווחים בסוף שורה לרמת הבסיס
+        for (let i = n - 1; i >= 0 && /\s/.test(chars[i]); i--) levels[i] = baseLevel;
+        // L2: היפוך רצפים מהרמה הגבוהה לנמוכה
+        const maxLevel = Math.max(...levels);
+        const minOdd = levels.reduce((m, l) => (l % 2 === 1 ? Math.min(m, l) : m), Infinity);
+        const order = chars.map((_, i) => i);
+        for (let lvl = maxLevel; lvl >= minOdd && lvl >= 1; lvl--) {
+            for (let i = 0; i < n; i++) {
+                if (levels[order[i]] < lvl) continue;
+                let j = i; while (j < n && levels[order[j]] >= lvl) j++;
+                const seg = order.slice(i, j).reverse();
+                for (let k = i; k < j; k++) order[k] = seg[k - i];
+                i = j - 1;
+            }
+        }
+        // L4: שיקוף סוגריים ברמה אי-זוגית
+        return order.map(i => (levels[i] % 2 === 1 && this.MIRROR[chars[i]]) ? this.MIRROR[chars[i]] : chars[i]).join('');
+    }
+};
+
+/* =====================================================================
+ * גופנים להטמעה וקטורית
+ * ===================================================================== */
+class FontLoader {
+    constructor() { this.cache = new Map(); }
+    fetch(url) {
+        if (!this.cache.has(url)) {
+            const p = (async () => {
+                const ctl = new AbortController();
+                const timer = setTimeout(() => ctl.abort(), 20000);
+                try {
+                    const res = await fetch(url, { signal: ctl.signal, mode: 'cors', credentials: 'omit' });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    return new Uint8Array(await res.arrayBuffer());
+                } finally { clearTimeout(timer); }
+            })().catch(err => {
+                console.warn('Font fetch failed (fallback will be used):', url, err);
+                this.cache.delete(url);
+                return null;
+            });
+            this.cache.set(url, p);
+        }
+        return this.cache.get(url);
+    }
+}
+
+/** מנהל גופנים למסמך ייצוא אחד: שרשרת fallback לכל תו */
+class ExportFonts {
+    constructor(doc, loader) {
+        this.doc = doc;
+        this.loader = loader;
+        this.custom = new Map();
+        this.standard = new Map();
+        this.chains = new Map();
+        this.hasFontkit = typeof window.fontkit !== 'undefined';
+        if (this.hasFontkit) doc.registerFontkit(window.fontkit);
+    }
+    embedCustom(url) {
+        if (!this.hasFontkit) return Promise.resolve(null);
+        if (!this.custom.has(url)) {
+            this.custom.set(url, (async () => {
+                const bytes = await this.loader.fetch(url);
+                if (!bytes) return null;
+                try {
+                    const fk = window.fontkit.create(bytes);
+                    const font = await this.doc.embedFont(bytes, { subset: true });
+                    return { font, has: (cp) => fk.hasGlyphForCodePoint(cp) };
+                } catch (e) { console.warn('Font embed failed', url, e); return null; }
+            })());
+        }
+        return this.custom.get(url);
+    }
+    embedStandard(name) {
+        if (!this.standard.has(name)) {
+            this.standard.set(name, (async () => {
+                const font = await this.doc.embedFont(name);
+                const memo = new Map();
+                return {
+                    font,
+                    has: (cp) => {
+                        if (!memo.has(cp)) {
+                            let ok = true;
+                            try { font.encodeText(String.fromCodePoint(cp)); } catch { ok = false; }
+                            memo.set(cp, ok);
+                        }
+                        return memo.get(cp);
+                    }
+                };
+            })());
+        }
+        return this.standard.get(name);
+    }
+    async chain(family, bold) {
+        const key = `${family}|${bold ? 1 : 0}`;
+        if (!this.chains.has(key)) {
+            this.chains.set(key, (async () => {
+                const SF = PDFLib.StandardFonts;
+                const w = bold ? 700 : 400;
+                const stdName = family === 'serif' ? (bold ? SF.TimesRomanBold : SF.TimesRoman)
+                    : family === 'mono' ? (bold ? SF.CourierBold : SF.Courier)
+                    : (bold ? SF.HelveticaBold : SF.Helvetica);
+                const [heb, lat, std] = await Promise.all([
+                    this.embedCustom(fontUrl(family, 'hebrew', w)),
+                    family === 'mono' ? Promise.resolve(null) : this.embedCustom(fontUrl(family, 'latin', w)),
+                    this.embedStandard(stdName)
+                ]);
+                const ordered = family === 'mono' ? [std, heb] : [lat, heb, std];
+                return { heb, list: ordered.filter(Boolean) };
+            })());
+        }
+        return this.chains.get(key);
+    }
+    /** מחזיר ריצות גופן לטקסט חזותי, או null אם תו כלשהו לא נתמך (→ fallback רסטרי) */
+    layout(visualText, size, chain) {
+        const runs = [];
+        for (let ch of Array.from(visualText)) {
+            if (IGNORABLE_RE.test(ch)) continue;
+            if (ch === ' ' || ch === '\t') ch = ' ';
+            const cp = ch.codePointAt(0);
+            let entry = null;
+            if (isHebCp(cp) && chain.heb && chain.heb.has(cp)) entry = chain.heb;
+            else if (ch === ' ' && runs.length && runs[runs.length - 1].entry.has(32)) entry = runs[runs.length - 1].entry;
+            else entry = chain.list.find(e => e.has(cp)) || null;
+            if (!entry) return null;
+            const last = runs[runs.length - 1];
+            if (last && last.entry === entry) last.text += ch;
+            else runs.push({ entry, text: ch });
+        }
+        let width = 0;
+        for (const r of runs) { r.font = r.entry.font; r.width = r.font.widthOfTextAtSize(r.text, size); width += r.width; }
+        return { runs, width };
+    }
+}
+
+/* =====================================================================
+ * Magic Eraser — inpaint מקומי מבוסס דגימת טבעת
+ * ===================================================================== */
+function inpaintAt(ctx, cw, ch, cx, cy, radius) {
+    const outerR = Math.ceil(radius * 1.65);
+    const x0 = Math.max(0, Math.floor(cx - outerR)), y0 = Math.max(0, Math.floor(cy - outerR));
+    const x1 = Math.min(cw, Math.ceil(cx + outerR)), y1 = Math.min(ch, Math.ceil(cy + outerR));
+    const rw = x1 - x0, rh = y1 - y0;
+    if (rw <= 2 || rh <= 2) return;
+    const img = ctx.getImageData(x0, y0, rw, rh);
+    const d = img.data;
+    const rSq = radius * radius, outerSq = outerR * outerR;
+    const ring = [];
+    for (let py = 0; py < rh; py++) {
+        for (let px = 0; px < rw; px++) {
+            const dx = x0 + px - cx, dy = y0 + py - cy, dSq = dx * dx + dy * dy;
+            if (dSq > rSq && dSq <= outerSq) { const i = (py * rw + px) * 4; ring.push(d[i], d[i + 1], d[i + 2]); }
+        }
+    }
+    const count = ring.length / 3;
+    for (let py = 0; py < rh; py++) {
+        for (let px = 0; px < rw; px++) {
+            const dx = x0 + px - cx, dy = y0 + py - cy;
+            if (dx * dx + dy * dy > rSq) continue;
+            const i = (py * rw + px) * 4;
+            if (count) {
+                const s = ((py * 7 + px * 13) % count) * 3;
+                d[i] = ring[s]; d[i + 1] = ring[s + 1]; d[i + 2] = ring[s + 2];
+            } else { d[i] = d[i + 1] = d[i + 2] = 255; }
+            d[i + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, x0, y0);
+}
+
+/** מריץ משיכת מחק (נקודות ביחידות PDF) על קנבס בקנה מידה k, עם אינטרפולציה בין נקודות */
+function applyStroke(ctx, canvas, stroke, k, fromIdx = 0) {
+    const r = stroke.r * k;
+    const step = Math.max(1, r * 0.35);
+    const pts = stroke.pts;
+    if (!pts.length) return;
+    if (fromIdx === 0) inpaintAt(ctx, canvas.width, canvas.height, pts[0][0] * k, pts[0][1] * k, r);
+    for (let i = Math.max(1, fromIdx); i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+        const dist = Math.hypot((bx - ax) * k, (by - ay) * k);
+        const steps = Math.max(1, Math.ceil(dist / step));
+        for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            inpaintAt(ctx, canvas.width, canvas.height, (ax + (bx - ax) * t) * k, (ay + (by - ay) * t) * k, r);
+        }
+    }
+}
+
+function strokeBBox(stroke) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of stroke.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const pad = stroke.r + 1;
+    return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+
+/* =====================================================================
+ * הסטודיו
+ * ===================================================================== */
+class PdfStudio {
+    constructor() {
+        this.dom = {
+            page: $('pageContainer'), base: $('baseCanvas'), eraser: $('eraserCanvas'),
+            textLayer: $('textOverlayLayer'), objects: $('objectsOverlayLayer'), viewport: $('viewportArea'),
+            cursor: $('magicCursor'), thumbs: $('pageThumbnailsList'), pagesPanel: $('pageManagerPanel')
+        };
+        this.baseCtx = this.dom.base.getContext('2d', { willReadFrequently: true });
+        this.dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+        this.scale = 1.35;
+        this.k = this.scale * this.dpr; // פיקסלי קנבס ליחידת PDF
+        this.tool = 'text-edit';
+        this.brushSize = 18;
+        this.sigColor = '#1e3a8a';
+
+        // מסמך
+        this.fileName = 'document.pdf';
+        this.pdfBytes = null;
+        this.pdfDoc = null;
+        this.numPages = 0;
+        this.currentPage = 1;
+        this.pageV = { w: 0, h: 0 };
+        this.editable = { ok: true, reason: '' };
+        this.bytesIds = new WeakMap();
+        this.bytesSeq = 0;
+        this.docCache = new Map();
+        this.textCache = new Map();
+
+        // מודל (מקור האמת היחיד — הכל ביחידות PDF של viewport בקנה מידה 1)
+        this.model = this.emptyModel();
+        this.assets = new Map();
+
+        // היסטוריה
+        this.history = [];
+        this.histIdx = -1;
+        this.savedKey = null;
+        this.commitTimer = null;
+
+        // מצב UI
+        this.spanIndex = new Map();
+        this.selectedSpanKey = null;
+        this.selectedItemId = null;
+        this.renderSeq = 0;
+        this.renderTask = null;
+        this.busy = false;
+        this.stroke = null;
+        this.drag = null;
+        this.drawState = null;
+        this.baselineCache = new Map();
+        this.ocrRunning = new Set();
+        this.ocrAttempted = new Set();
+        this.ocrWorkerPromise = null;
+        this.ocrErrorListeners = new Set();
+        this.tesseractPromise = null;
+        this.thumbsStale = true;
+        this.thumbSeq = 0;
+        this.fonts = new FontLoader();
+
+        this.bindEvents();
+        this.initSignaturePad();
+        this.updateHistoryButtons();
+        this.loadBuiltInDemoPdf();
+    }
+
+    emptyModel() { return { textEdits: {}, strokes: [], items: [], merged: [], ocr: {} }; }
+    get pageIdx() { return this.currentPage - 1; }
+
+    bytesId(bytes) {
+        if (!bytes) return 0;
+        if (!this.bytesIds.has(bytes)) this.bytesIds.set(bytes, ++this.bytesSeq);
+        return this.bytesIds.get(bytes);
+    }
+
+    /* -------------------- הרצה בלעדית + שגיאות -------------------- */
+    async runExclusive(label, fn) {
+        if (this.busy) { this.toast('פעולה אחרת עדיין רצה — המתן רגע', 'warn'); return undefined; }
+        this.busy = true;
+        const timer = setTimeout(() => { $('busyText').textContent = label; $('busyOverlay').classList.remove('hidden'); }, 150);
+        try { return await fn(); }
+        catch (err) { console.error(err); this.toast(this.errorMessage(err), 'error'); return undefined; }
+        finally { clearTimeout(timer); $('busyOverlay').classList.add('hidden'); this.busy = false; }
+    }
+    setBusyText(t) { $('busyText').textContent = t; }
+
+    errorMessage(err) {
+        const m = (err && (err.message || String(err))) || 'שגיאה לא ידועה';
+        if (err && err.name === 'PasswordException') return 'נדרשת סיסמה לפתיחת המסמך';
+        if (/Invalid PDF|InvalidPDF/i.test(m)) return 'הקובץ אינו PDF תקין';
+        if (/encrypt/i.test(m)) return 'המסמך מוצפן — לא ניתן לבצע פעולה זו';
+        return m;
+    }
+
+    /* -------------------- טעינת מסמכים -------------------- */
+    async loadBuiltInDemoPdf() {
+        await this.runExclusive('טוען מסמך לדוגמה...', async () => {
+            const { PDFDocument, StandardFonts, rgb } = PDFLib;
+            const doc = await PDFDocument.create();
+            const page = doc.addPage([595.28, 841.89]);
+            const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+            const fontReg = await doc.embedFont(StandardFonts.Helvetica);
+            page.drawRectangle({ x: 40, y: 745, width: 515, height: 60, color: rgb(0.95, 0.96, 0.99) });
+            page.drawText('INVOICE & FINANCIAL STATEMENT #2026-884', { x: 55, y: 780, size: 15, font: fontBold, color: rgb(0.12, 0.16, 0.28) });
+            page.drawText('Click any number to edit (e.g. 10 -> 1000). Try the Magic Eraser on the red stamp.', { x: 55, y: 758, size: 9.5, font: fontReg, color: rgb(0.35, 0.4, 0.5) });
+            const tableTop = 715, rowHeight = 32, cols = [40, 290, 380, 465];
+            page.drawRectangle({ x: 40, y: tableTop - rowHeight, width: 515, height: rowHeight, color: rgb(0.18, 0.23, 0.35) });
+            ['Service Description', 'Qty', 'Unit Price', 'Total (ILS)'].forEach((h, i) => {
+                page.drawText(h, { x: cols[i] + 10, y: tableTop - 21, size: 10.5, font: fontBold, color: rgb(1, 1, 1) });
+            });
+            const rows = [
+                ['Consulting & Financial Modeling', '10', '450.00', '4,500.00'],
+                ['Mortgage Refinance Advisory', '1', '3,200.00', '3,200.00'],
+                ['Document Verification & Audit', '10', '120.00', '1,200.00'],
+                ['Express Processing Fee', '2', '250.00', '500.00']
+            ];
+            rows.forEach((r, rIdx) => {
+                const yTop = tableTop - rowHeight * (rIdx + 2);
+                if (rIdx % 2 === 1) page.drawRectangle({ x: 40, y: yTop, width: 515, height: rowHeight, color: rgb(0.98, 0.98, 0.99) });
+                page.drawLine({ start: { x: 40, y: yTop }, end: { x: 555, y: yTop }, thickness: 0.75, color: rgb(0.8, 0.82, 0.86) });
+                r.forEach((cell, cIdx) => {
+                    const isTotal = cIdx === 3;
+                    page.drawText(cell, { x: cols[cIdx] + 12, y: yTop + 11, size: 10.5, font: isTotal ? fontBold : fontReg, color: isTotal ? rgb(0.08, 0.35, 0.65) : rgb(0.15, 0.15, 0.18) });
+                });
+            });
+            cols.forEach(cx => page.drawLine({ start: { x: cx, y: tableTop }, end: { x: cx, y: tableTop - rowHeight * 5 }, thickness: 0.75, color: rgb(0.8, 0.82, 0.86) }));
+            page.drawRectangle({ x: 350, y: 495, width: 205, height: 36, color: rgb(0.94, 0.97, 0.95) });
+            page.drawLine({ start: { x: 350, y: 495 }, end: { x: 555, y: 495 }, thickness: 1.5, color: rgb(0.1, 0.55, 0.35) });
+            page.drawText('GRAND TOTAL:', { x: 362, y: 509, size: 11, font: fontBold, color: rgb(0.1, 0.2, 0.15) });
+            page.drawText('9,400.00', { x: 482, y: 509, size: 12, font: fontBold, color: rgb(0.05, 0.45, 0.25) });
+            page.drawText('Client Signature: _______________________      Date: ____/____/2026', { x: 45, y: 420, size: 10.5, font: fontReg, color: rgb(0.25, 0.25, 0.28) });
+            page.drawText('[DRAFT - REMOVE THIS STAMP WITH MAGIC ERASER]', { x: 145, y: 360, size: 11, font: fontBold, color: rgb(0.82, 0.2, 0.25) });
+            await this.loadDocument(await doc.save(), 'דוח_כספי_וחשבונית_2026.pdf', { skipConfirm: true });
+        });
+    }
+
+    async openFile(file) {
+        if (!file) return;
+        if (file.size > CFG.MAX_FILE_MB * 1024 * 1024) {
+            this.toast(`הקובץ גדול מדי (מעל ${CFG.MAX_FILE_MB}MB)`, 'error');
+            return;
+        }
+        if (this.isDirty() && !confirm('יש שינויים שלא יוצאו. לפתוח קובץ חדש ולמחוק אותם?')) return;
+        await this.runExclusive('טוען קובץ...', async () => {
+            const kind = await sniffFileKind(file);
+            if (kind === 'pdf') {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                await this.loadDocument(bytes, file.name || 'document.pdf', { skipConfirm: true, checkEditable: true });
+                this.toast('קובץ PDF נטען מקומית — הקובץ לא יצא מהמחשב שלך');
+            } else if (kind === 'image') {
+                const bytes = await this.imageFileToPdf(file);
+                const name = (file.name || 'image').replace(/\.[^.]+$/, '') + '.pdf';
+                await this.loadDocument(bytes, name, { skipConfirm: true });
+            } else {
+                throw new Error('סוג קובץ לא נתמך — העלה PDF, PNG, JPG או WEBP');
+            }
+        });
+    }
+
+    async imageFileToPdf(file) {
+        const img = await decodeImage(file);
+        const canvas = imageToCanvas(img, CFG.MAX_IMAGE_DIM);
+        const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+        const isPng = !(head[0] === 0xFF && head[1] === 0xD8); // JPEG נשאר JPEG (תמונות), השאר PNG (שקיפות)
+        const bytes = isPng ? await canvasToBytes(canvas, 'image/png') : await canvasToBytes(canvas, 'image/jpeg', 0.92);
+        const doc = await PDFLib.PDFDocument.create();
+        const embedded = isPng ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+        const maxW = 595.28;
+        const f = canvas.width > maxW ? maxW / canvas.width : 1;
+        const w = canvas.width * f, h = canvas.height * f;
+        doc.addPage([w, h]).drawImage(embedded, { x: 0, y: 0, width: w, height: h });
+        return doc.save();
+    }
+
+    async checkEditable(bytes) {
+        try {
+            await PDFLib.PDFDocument.load(bytes, { updateMetadata: false });
+            return { ok: true, reason: '' };
+        } catch (err) {
+            console.warn('pdf-lib cannot modify this file:', err);
+            if (/encrypt/i.test(err && err.message)) return { ok: false, reason: 'המסמך מוצפן' };
+            return { ok: false, reason: 'מבנה ה-PDF אינו סטנדרטי' };
+        }
+    }
+
+    async loadDocument(bytes, name, opts = {}) {
+        if (!opts.skipConfirm && this.isDirty() && !confirm('יש שינויים שלא יוצאו. להמשיך?')) return;
+        const clean = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        this.editable = opts.checkEditable ? await this.checkEditable(clean) : { ok: true, reason: '' };
+        await this.openPdfDoc(clean);
+        this.fileName = name || 'document.pdf';
+        $('docTitleDisplay').textContent = this.fileName;
+        this.model = this.emptyModel();
+        this.assets.forEach(a => a.url && URL.revokeObjectURL(a.url));
+        this.assets.clear();
+        this.ocrAttempted.clear();
+        this.textCache.clear();
+        this.currentPage = 1;
+        this.selectedSpanKey = null;
+        this.selectedItemId = null;
+        this.history = [];
+        this.histIdx = -1;
+        this.commit(true);
+        this.savedKey = this.history[0].ckey;
+        this.thumbsStale = true;
+        await this.renderPage(1);
+        if (!this.dom.pagesPanel.classList.contains('hidden')) this.renderThumbnails();
+        if (!this.editable.ok) {
+            this.toast(`${this.editable.reason}: אפשר לערוך, אך הייצוא ישטח את העמודים לתמונה`, 'warn', 6000);
+        }
+    }
+
+    /** טוען (או לוקח מהמטמון) מסמך pdf.js עבור בייטים נתונים */
+    async openPdfDoc(bytes) {
+        const id = this.bytesId(bytes);
+        let entry = this.docCache.get(id);
+        if (!entry) {
+            const task = pdfjsLib.getDocument({
+                data: bytes.slice(),
+                cMapUrl: PDFJS_BASE + 'cmaps/',
+                cMapPacked: true,
+                standardFontDataUrl: PDFJS_BASE + 'standard_fonts/',
+                isEvalSupported: false,           // הגנה מפני CVE-2024-4367 (הרצת קוד דרך גופן זדוני)
+                enableXfa: false
+            });
+            task.onPassword = (update, reason) => {
+                const pw = prompt(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD
+                    ? 'סיסמה שגויה. נסה שוב:' : 'המסמך מוגן בסיסמה. הזן סיסמה:');
+                if (pw === null) task.destroy(); else update(pw);
+            };
+            entry = task.promise;
+            this.docCache.set(id, entry);
+            try { await entry; } catch (e) { this.docCache.delete(id); throw e; }
+            // מגבילים את המטמון ל-3 מסמכים
+            while (this.docCache.size > 3) {
+                const [oldId, oldP] = this.docCache.entries().next().value;
+                this.docCache.delete(oldId);
+                oldP.then(d => { if (d !== this.pdfDoc) d.destroy(); }).catch(() => {});
+            }
+        }
+        const doc = await entry;
+        this.pdfBytes = bytes;
+        this.pdfDoc = doc;
+        this.numPages = doc.numPages;
+        this.currentPage = clamp(this.currentPage, 1, this.numPages);
+        this.thumbsStale = true;
+        return doc;
+    }
+
+    /* -------------------- רינדור -------------------- */
+    effectiveK(vpW, vpH) {
+        let k = this.scale * this.dpr;
+        const px = vpW * vpH * k * k;
+        if (px > CFG.MAX_CANVAS_PIXELS) k *= Math.sqrt(CFG.MAX_CANVAS_PIXELS / px);
+        return k;
+    }
+
+    /** מרנדר עמוד לקנבס חדש (לא לקנבס התצוגה) ומריץ עליו את משיכות המחק */
+    async renderPageToCanvas(page, k, pageIdx, { track = false } = {}) {
+        const vp = page.getViewport({ scale: k });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.ceil(vp.width));
+        canvas.height = Math.max(1, Math.ceil(vp.height));
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const task = page.render({ canvasContext: ctx, viewport: vp });
+        if (track) this.renderTask = task;
+        try { await task.promise; } finally { if (track && this.renderTask === task) this.renderTask = null; }
+        for (const s of this.model.strokes) if (s.page === pageIdx) applyStroke(ctx, canvas, s, k);
+        return canvas;
+    }
+
+    async renderPage(pageNum = this.currentPage) {
+        if (!this.pdfDoc) return;
+        const seq = ++this.renderSeq;
+        if (this.renderTask) { try { this.renderTask.cancel(); } catch { /* ignore */ } }
+        const doc = this.pdfDoc;
+        pageNum = clamp(pageNum, 1, this.numPages);
+        try {
+            const page = await doc.getPage(pageNum);
+            if (seq !== this.renderSeq) return;
+            const vp1 = page.getViewport({ scale: 1 });
+            const k = this.effectiveK(vp1.width, vp1.height);
+            const canvas = await this.renderPageToCanvas(page, k, pageNum - 1, { track: true });
+            if (seq !== this.renderSeq) return;
+            const descs = await this.getTextDescriptors(page, pageNum - 1);
+            if (seq !== this.renderSeq) return;
+
+            this.currentPage = pageNum;
+            this.k = k;
+            this.pageV = { w: vp1.width, h: vp1.height };
+            const cssW = vp1.width * this.scale, cssH = vp1.height * this.scale;
+            const { base, eraser, page: wrap } = this.dom;
+            wrap.style.width = cssW + 'px';
+            wrap.style.height = cssH + 'px';
+            base.width = canvas.width; base.height = canvas.height;
+            base.style.width = cssW + 'px'; base.style.height = cssH + 'px';
+            this.baseCtx.drawImage(canvas, 0, 0);
+            eraser.width = 1; eraser.height = 1; // שכבת קלט בלבד
+
+            this.buildTextLayer();
+            this.renderItems();
+            this.updateNav();
+            this.highlightThumb();
+
+            const idx = pageNum - 1;
+            const attemptKey = `${this.bytesId(this.pdfBytes)}:${idx}`;
+            if (!descs.textItems && !this.model.ocr[idx] && !this.ocrAttempted.has(attemptKey)) {
+                this.ocrAttempted.add(attemptKey);
+                this.runOcr(idx, { auto: true });
+            }
+        } catch (err) {
+            if (seq !== this.renderSeq || (err && err.name === 'RenderingCancelledException')) return;
+            console.error('Render error:', err);
+            this.toast('שגיאה בהצגת העמוד: ' + this.errorMessage(err), 'error');
+        }
+    }
+
+    updateNav() {
+        $('pageIndicator').textContent = `${this.currentPage} / ${this.numPages}`;
+        $('btnPrevPage').disabled = this.currentPage <= 1;
+        $('btnNextPage').disabled = this.currentPage >= this.numPages;
+        $('zoomLevelText').textContent = `${Math.round(this.scale * 100)}%`;
+        const merged = this.model.merged.includes(this.pageIdx);
+        $('btnWordMergeLabel').textContent = merged ? 'בטל איחוד שורות' : 'עריכת שורות';
+    }
+
+    async goToPage(n) {
+        if (!this.pdfDoc || n < 1 || n > this.numPages) return;
+        this.blurActive();
+        await this.renderPage(n);
+        this.dom.viewport.scrollTop = 0;
+    }
+
+    async setScale(newScale) {
+        newScale = clamp(newScale, CFG.ZOOM_STEPS[0], CFG.ZOOM_STEPS[CFG.ZOOM_STEPS.length - 1]);
+        if (Math.abs(newScale - this.scale) < 0.001 || !this.pdfDoc) return;
+        this.blurActive();
+        const vp = this.dom.viewport;
+        const cx = (vp.scrollLeft + vp.clientWidth / 2) / Math.max(1, vp.scrollWidth);
+        const cy = (vp.scrollTop + vp.clientHeight / 2) / Math.max(1, vp.scrollHeight);
+        this.scale = round2(newScale);
+        await this.renderPage(this.currentPage);
+        vp.scrollLeft = cx * vp.scrollWidth - vp.clientWidth / 2;
+        vp.scrollTop = cy * vp.scrollHeight - vp.clientHeight / 2;
+    }
+    zoomStep(dir) {
+        const steps = CFG.ZOOM_STEPS;
+        const next = dir > 0 ? steps.find(s => s > this.scale + 0.001) : [...steps].reverse().find(s => s < this.scale - 0.001);
+        if (next) this.setScale(next);
+    }
+    zoomFit() {
+        if (!this.pageV.w) return;
+        this.setScale((this.dom.viewport.clientWidth - 64) / this.pageV.w);
+    }
+
+    /* -------------------- חילוץ טקסט (ביחידות PDF, דטרמיניסטי) -------------------- */
+    normalizePdfExtractedHebrew(str) {
+        if (!HEB_RE.test(str)) return str;
+        const words = str.split(/\s+/).filter(Boolean);
+        const visualIndicators = words.filter(w => /^[םןץףך][֐-׿]{1,}/.test(w)).length;
+        if (visualIndicators > 0) {
+            const tokens = str.match(/[֐-׿"״׳]+|[0-9.,\/\-:%₪$€]+|\s+|[^\s֐-׿0-9]+/g) || [str];
+            return tokens.reverse().map(tok => (HEB_RE.test(tok) ? Array.from(tok).reverse().join('') : tok)).join('');
+        }
+        return str;
+    }
+    isNumericCell(txt) { return /^[\d,.\-₪$€%\/+\s()]+$/.test((txt || '').trim()); }
+
+    async getTextDescriptors(page, pageIdx) {
+        const ck = `${this.bytesId(this.pdfBytes)}:${pageIdx}`;
+        if (this.textCache.has(ck)) return this.textCache.get(ck);
+        const vp = page.getViewport({ scale: 1 });
+        const tc = await page.getTextContent();
+        const styles = tc.styles || {};
+        const raw = [];
+        let textItems = 0;
+        for (const it of tc.items) {
+            if (!it.str || !it.str.trim()) continue;
+            textItems++;
+            const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+            // מדלגים על טקסט מסובב/משוקף — העורך תומך בטקסט אופקי בלבד
+            if (tx[0] <= 0 || Math.abs(tx[1]) > Math.abs(tx[0]) * 0.05) continue;
+            const fontSize = Math.hypot(tx[2], tx[3]) || it.height || 10;
+            if (fontSize < 2) continue;
+            raw.push({
+                str: it.str, x: tx[4], baseline: tx[5], fontSize,
+                width: Math.max(1, it.width || it.str.length * fontSize * 0.5), fontName: it.fontName
+            });
+        }
+        // קיבוץ לשורות (מיון יציב לפי baseline, ואז לפי x בתוך השורה)
+        raw.sort((a, b) => a.baseline - b.baseline);
+        const lines = [];
+        for (const r of raw) {
+            const last = lines[lines.length - 1];
+            if (last && Math.abs(last.baseline - r.baseline) <= Math.max(1.5, Math.min(last.fs, r.fontSize) * 0.3)) last.items.push(r);
+            else lines.push({ baseline: r.baseline, fs: r.fontSize, items: [r] });
+        }
+        const descs = [];
+        lines.forEach((line, lineNo) => {
+            line.items.sort((a, b) => a.x - b.x);
+            const merged = [];
+            for (const cur of line.items) {
+                const prev = merged[merged.length - 1];
+                const gap = prev ? cur.x - (prev.x + prev.width) : Infinity;
+                if (prev && prev.fontName === cur.fontName && Math.abs(prev.fontSize - cur.fontSize) < 0.5 &&
+                    gap >= -cur.fontSize * 0.15 && gap <= cur.fontSize * 0.22) {
+                    const joiner = gap > cur.fontSize * 0.12 && !/\s$/.test(prev.str) && !/^\s/.test(cur.str) ? ' ' : '';
+                    // בעברית הקטע הימני בא קודם בסדר הלוגי
+                    prev.str = (HEB_RE.test(prev.str) || HEB_RE.test(cur.str)) ? cur.str + joiner + prev.str : prev.str + joiner + cur.str;
+                    prev.width = Math.max(prev.x + prev.width, cur.x + cur.width) - prev.x;
+                } else merged.push({ ...cur });
+            }
+            for (const m of merged) {
+                const str = this.normalizePdfExtractedHebrew(m.str.trimEnd());
+                if (!str.trim()) continue;
+                let fontObj = null;
+                try { if (m.fontName && page.commonObjs.has(m.fontName)) fontObj = page.commonObjs.get(m.fontName); } catch { /* ignore */ }
+                const realName = (fontObj && fontObj.name) || '';
+                const cssFam = (styles[m.fontName] && styles[m.fontName].fontFamily) || '';
+                const probe = (realName + ' ' + cssFam).toLowerCase();
+                const family = /mono|courier|consol/.test(probe) ? 'mono'
+                    : /times|serif|david|frank|garamond|georgia|narkis|book|cambria/.test(probe) && !/sans/.test(probe) ? 'serif'
+                    : /rubik/.test(probe) ? 'rubik' : 'sans';
+                const bold = !!(fontObj && (fontObj.bold || fontObj.black)) || /bold|black|heavy|semibold|demi/i.test(realName);
+                const isRtl = HEB_RE.test(str);
+                descs.push({
+                    key: 't' + descs.length, str, x: m.x, width: m.width, baseline: m.baseline, fontSize: m.fontSize,
+                    family, bold, isRtl, line: lineNo, source: 'pdf',
+                    fontLabel: realName.replace(/^[A-Z]{6}\+/, '') || m.fontName || 'Auto',
+                    align: isRtl || this.isNumericCell(str) ? 'right' : 'left'
+                });
+            }
+        });
+        // יישור עמודה: מספר שנמצא בעמודה מיושרת לשמאל יתרחב ימינה (ולא ידרוס את גבול התא)
+        for (const d of descs) {
+            if (d.isRtl || !this.isNumericCell(d.str)) continue;
+            let left = 0, right = 0;
+            for (const o of descs) {
+                if (o === d || o.line === d.line || o.x > d.x + d.width || o.x + o.width < d.x) continue;
+                if (Math.abs(o.x - d.x) < 1.5) left++;
+                if (Math.abs(o.x + o.width - (d.x + d.width)) < 1.5) right++;
+            }
+            if (left > right) d.align = 'left';
+        }
+        descs.textItems = textItems; // כולל טקסט מסובב — כדי לא להפעיל OCR על עמוד שיש בו טקסט אמיתי
+        this.textCache.set(ck, descs);
+        return descs;
+    }
+
+    /** איחוד מילים באותה שורה (Word mode) — מחושב מחדש בכל רינדור, ולא משנה שדות שכבר נערכו */
+    mergeLineDescs(descs, edits) {
+        const byLine = new Map();
+        descs.forEach(d => { if (!byLine.has(d.line)) byLine.set(d.line, []); byLine.get(d.line).push(d); });
+        const out = [];
+        for (const items of byLine.values()) {
+            items.sort((a, b) => a.x - b.x);
+            let block = [items[0]];
+            const flush = () => {
+                if (block.length === 1) { out.push(block[0]); return; }
+                const isRtl = block.some(b => b.isRtl);
+                const reading = isRtl ? [...block].reverse() : block;
+                let str = reading[0].str;
+                for (let i = 1; i < reading.length; i++) str += ' ' + reading[i].str;
+                const x0 = block[0].x, x1 = Math.max(...block.map(b => b.x + b.width));
+                out.push({
+                    ...block[0], key: 'm:' + block.map(b => b.key).join('+'), str, x: x0, width: x1 - x0,
+                    fontSize: Math.max(...block.map(b => b.fontSize)), isRtl, align: isRtl ? 'right' : 'left'
+                });
+            };
+            for (let i = 1; i < items.length; i++) {
+                const prev = block[block.length - 1], cur = items[i];
+                const gap = cur.x - (prev.x + prev.width);
+                const ok = gap >= -2 && gap <= prev.fontSize * 1.15 && Math.abs(prev.fontSize - cur.fontSize) <= prev.fontSize * 0.15 &&
+                    prev.bold === cur.bold && !edits[prev.key] && !edits[cur.key];
+                if (ok) block.push(cur); else { flush(); block = [cur]; }
+            }
+            flush();
+        }
+        return out;
+    }
+
+    getPageDescs(pageIdx) {
+        const ck = `${this.bytesId(this.pdfBytes)}:${pageIdx}`;
+        let descs = this.textCache.get(ck) || [];
+        const edits = this.model.textEdits[pageIdx] || {};
+        if (this.model.merged.includes(pageIdx)) descs = this.mergeLineDescs(descs, edits);
+        return descs.concat(this.model.ocr[pageIdx] || []);
+    }
+
+    /* -------------------- שכבת טקסט -------------------- */
+    baselineRatio(fontCss, bold, lineHeight) {
+        const key = `${fontCss}|${bold}|${lineHeight}`;
+        if (!this.baselineCache.has(key)) {
+            const div = document.createElement('div');
+            div.style.cssText = `position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;font:${bold ? 700 : 400} 100px ${fontCss};line-height:${lineHeight};`;
+            const probe = document.createElement('span');
+            probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline;';
+            div.appendChild(probe);
+            div.appendChild(document.createTextNode('Hgא'));
+            document.body.appendChild(div);
+            const ratio = probe.offsetTop / 100;
+            div.remove();
+            this.baselineCache.set(key, ratio > 0.3 && ratio < 1.6 ? ratio : 0.88);
+        }
+        return this.baselineCache.get(key);
+    }
+
+    getEdit(key, pageIdx = this.pageIdx) {
+        const pe = this.model.textEdits[pageIdx];
+        return pe ? pe[key] || null : null;
+    }
+
+    buildTextLayer() {
+        const layer = this.dom.textLayer;
+        layer.textContent = '';
+        this.spanIndex.clear();
+        const pageIdx = this.pageIdx;
+        const edits = this.model.textEdits[pageIdx] || {};
+        const frag = document.createDocumentFragment();
+        const seen = new Set();
+        for (const d of this.getPageDescs(pageIdx)) {
+            frag.appendChild(this.createSpan(d, edits[d.key]));
+            seen.add(d.key);
+        }
+        // עריכות "יתומות" (למשל אחרי ביטול איחוד) עדיין מוצגות כדי שלא ייעלמו בשקט
+        for (const [key, e] of Object.entries(edits)) {
+            if (!seen.has(key)) frag.appendChild(this.createSpan(this.descFromEdit(e), e));
+        }
+        layer.appendChild(frag);
+        this.spanIndex.forEach(entry => this.layoutSpan(entry));
+        if (this.selectedSpanKey && !this.spanIndex.has(this.selectedSpanKey)) this.selectSpan(null);
+    }
+
+    descFromEdit(e) {
+        return {
+            key: e.key, str: e.origText, x: e.rect[0], width: e.rect[2] - e.rect[0], baseline: e.baseline,
+            fontSize: e.origFontSize, family: e.origFamily, bold: e.origBold, isRtl: e.isRtl, align: e.origAlign,
+            source: e.source || 'pdf', fontLabel: e.fontLabel || 'Auto', line: -1
+        };
+    }
+
+    createSpan(desc, edit) {
+        const el = document.createElement('div');
+        el.className = 'pdf-span-node' + (desc.source === 'ocr' ? ' ai-detected-field' : '');
+        el.contentEditable = EDITABLE_MODE;
+        el.spellcheck = false;
+        el.dataset.key = desc.key;
+        el.textContent = edit ? edit.text : desc.str;
+        el.dir = desc.isRtl ? 'rtl' : 'ltr';
+        el.style.color = 'transparent';
+        this.spanIndex.set(desc.key, { el, desc, mask: null, colors: null });
+        return el;
+    }
+
+    layoutSpan(entry) {
+        const { el, desc } = entry;
+        const s = this.scale;
+        const edit = this.getEdit(desc.key);
+        const fs = edit ? edit.fontSize : desc.fontSize;
+        const family = edit ? edit.family : desc.family;
+        const bold = edit ? edit.bold : desc.bold;
+        const fontCss = cssFont(family);
+        el.style.fontFamily = fontCss;
+        el.style.fontWeight = bold ? '700' : '400';
+        el.style.fontSize = fs * s + 'px';
+        const baseline = edit ? edit.baseline : desc.baseline;
+        el.style.top = (baseline - this.baselineRatio(fontCss, bold, CFG.SPAN_LINE_HEIGHT) * fs) * s + 'px';
+        if (!edit) {
+            el.classList.remove('modified');
+            el.style.color = 'transparent';
+            el.style.backgroundColor = '';
+            el.style.transform = '';
+            el.style.left = desc.x * s + 'px';
+            if (entry.mask) { entry.mask.remove(); entry.mask = null; }
+            return;
+        }
+        el.classList.add('modified');
+        el.style.color = edit.customInk || edit.ink;
+        el.style.backgroundColor = edit.paper;
+        el.style.transform = 'none';
+        const w = el.offsetWidth / s;
+        const { x, ratio } = this.computePlacement(edit, w);
+        el.style.left = x * s + 'px';
+        el.style.transformOrigin = 'left center';
+        el.style.transform = ratio !== 1 ? `scaleX(${ratio})` : '';
+        if (!entry.mask) {
+            entry.mask = document.createElement('div');
+            entry.mask.className = 'edit-mask';
+            this.dom.textLayer.insertBefore(entry.mask, this.dom.textLayer.firstChild);
+        }
+        const r = this.maskRect(edit);
+        Object.assign(entry.mask.style, {
+            left: r[0] * s + 'px', top: r[1] * s + 'px',
+            width: (r[2] - r[0]) * s + 'px', height: (r[3] - r[1]) * s + 'px', backgroundColor: edit.paper
+        });
+        entry.placed = { x, w: w * ratio };
+    }
+
+    /** מיקום הטקסט החדש לפי מצב העיגון — אותה פונקציה משמשת לתצוגה ולייצוא */
+    computePlacement(edit, w) {
+        const x0 = edit.rect[0], x1 = edit.rect[2], ow = x1 - x0;
+        switch (edit.align) {
+            case 'left': return { x: x0, ratio: 1 };
+            case 'center': return { x: x0 + ow / 2 - w / 2, ratio: 1 };
+            case 'fit':
+                if (w > ow && ow > 0) return { x: x0, ratio: Math.max(0.55, ow / w) };
+                return { x: firstStrongRtl(edit.text, edit.isRtl) ? x1 - w : x0, ratio: 1 };
+            default: return { x: x1 - w, ratio: 1 };
+        }
+    }
+
+    /** אזור הכיסוי של הטקסט המקורי (כולל זנבות אותיות כמו ן ך ף ץ ק g y) */
+    maskRect(edit) {
+        const fs = edit.origFontSize;
+        return [edit.rect[0] - 0.6, edit.baseline - fs * CFG.MASK_TOP, edit.rect[2] + 0.6, edit.baseline + fs * CFG.MASK_BOTTOM];
+    }
+
+    sampleColors(rectV) {
+        try {
+            const k = this.k;
+            const cw = this.dom.base.width, ch = this.dom.base.height;
+            const pad = Math.max(2, Math.round(3 * this.dpr));
+            const sx = clamp(Math.floor(rectV[0] * k - pad), 0, cw - 1);
+            const sy = clamp(Math.floor(rectV[1] * k - pad), 0, ch - 1);
+            const sw = clamp(Math.ceil((rectV[2] - rectV[0]) * k + pad * 2), 1, cw - sx);
+            const sh = clamp(Math.ceil((rectV[3] - rectV[1]) * k + pad * 2), 1, ch - sy);
+            const data = this.baseCtx.getImageData(sx, sy, sw, sh).data;
+            const border = [], inner = [];
+            for (let py = 0; py < sh; py++) {
+                for (let px = 0; px < sw; px++) {
+                    const i = (py * sw + px) * 4;
+                    const p = { r: data[i], g: data[i + 1], b: data[i + 2] };
+                    p.lum = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+                    (py < 2 || py >= sh - 2 || px < 2 || px >= sw - 2 ? border : inner).push(p);
+                }
+            }
+            border.sort((a, b) => a.lum - b.lum);
+            const paper = border[Math.floor(border.length * 0.5)] || { r: 255, g: 255, b: 255, lum: 255 };
+            const darkBg = paper.lum < 128;
+            // דיו = פיקסלים שבאמת שונים מהנייר; לוקחים מהליבה הכהה (לא מהשוליים המוחלקים)
+            const pool = (inner.length ? inner : border).filter(p => Math.abs(p.lum - paper.lum) > 50);
+            pool.sort((a, b) => Math.abs(b.lum - paper.lum) - Math.abs(a.lum - paper.lum));
+            const ink = pool[Math.floor(pool.length * 0.15)];
+            const inkHex = ink ? rgbToHex(ink.r, ink.g, ink.b) : (darkBg ? '#ffffff' : '#111827');
+            return { ink: inkHex, paper: rgbToHex(paper.r, paper.g, paper.b) };
+        } catch {
+            return { ink: '#111827', paper: '#ffffff' };
+        }
+    }
+
+    entryColors(entry) {
+        if (!entry.colors) {
+            const d = entry.desc;
+            entry.colors = this.sampleColors([d.x, d.baseline - d.fontSize * CFG.MASK_TOP, d.x + d.width, d.baseline + d.fontSize * 0.1]);
+        }
+        return entry.colors;
+    }
+
+    ensureEdit(key) {
+        const pageIdx = this.pageIdx;
+        const existing = this.getEdit(key, pageIdx);
+        if (existing) return existing;
+        const entry = this.spanIndex.get(key);
+        if (!entry) return null;
+        const d = entry.desc;
+        const colors = this.entryColors(entry);
+        const edit = {
+            key, source: d.source, fontLabel: d.fontLabel, origText: d.str, text: d.str,
+            rect: [round2(d.x), round2(d.baseline - d.fontSize * CFG.MASK_TOP), round2(d.x + d.width), round2(d.baseline + d.fontSize * CFG.MASK_BOTTOM)],
+            baseline: round2(d.baseline),
+            origFontSize: round2(d.fontSize), fontSize: round2(d.fontSize),
+            origFamily: d.family, family: d.family, origBold: d.bold, bold: d.bold,
+            origAlign: d.align, align: d.align, isRtl: d.isRtl,
+            ink: colors.ink, customInk: null, origPaper: colors.paper, paper: colors.paper
+        };
+        if (!this.model.textEdits[pageIdx]) this.model.textEdits[pageIdx] = {};
+        this.model.textEdits[pageIdx][key] = edit;
+        return edit;
+    }
+
+    /** מוחק עריכה שחזרה בדיוק למקור — כך "שחזור" אמיתי לא משאיר כיסוי לבן בקובץ */
+    pruneEdit(key) {
+        const e = this.getEdit(key);
+        if (!e) return;
+        const noop = e.text === e.origText && Math.abs(e.fontSize - e.origFontSize) < 0.01 && e.family === e.origFamily &&
+            e.bold === e.origBold && e.align === e.origAlign && !e.customInk && e.paper === e.origPaper;
+        if (noop) {
+            delete this.model.textEdits[this.pageIdx][key];
+            if (!Object.keys(this.model.textEdits[this.pageIdx]).length) delete this.model.textEdits[this.pageIdx];
+        }
+    }
+
+    onSpanInput(el) {
+        const key = el.dataset.key;
+        const edit = this.ensureEdit(key);
+        if (!edit) return;
+        edit.text = el.textContent.replace(/[\r\n]+/g, ' ');
+        this.pruneEdit(key);
+        const entry = this.spanIndex.get(key);
+        this.layoutSpan(entry);
+        this.checkOverflow(entry);
+        this.scheduleCommit();
+    }
+
+    checkOverflow(entry) {
+        const badge = $('overflowBadge');
+        const edit = entry && this.getEdit(entry.desc.key);
+        if (!edit || !entry.placed) { badge.classList.add('hidden'); return; }
+        const fs = edit.fontSize;
+        const newR = [entry.placed.x, edit.baseline - fs * 0.7, entry.placed.x + entry.placed.w, edit.baseline];
+        const origR = [edit.rect[0], newR[1], edit.rect[2], newR[3]];
+        let hit = false;
+        this.spanIndex.forEach(other => {
+            if (hit || other === entry) return;
+            const d = other.desc;
+            const r = [d.x, d.baseline - d.fontSize * 0.7, d.x + d.width, d.baseline];
+            if (rectsOverlap(newR, r, 0.5) && !rectsOverlap(origR, r, 0.5)) hit = true;
+        });
+        badge.classList.toggle('hidden', !hit);
+    }
+
+    onSpanFocus(el) {
+        this.selectItem(null);
+        this.selectSpan(el.dataset.key);
+    }
+
+    selectSpan(key) {
+        this.selectedSpanKey = key;
+        const entry = key ? this.spanIndex.get(key) : null;
+        $('ctxControls').classList.toggle('disabled', !entry && !this.selectedTextItem());
+        $('overflowBadge').classList.add('hidden');
+        if (!entry) { if (!this.selectedTextItem()) this.resetToolbarLabels(); return; }
+        const d = entry.desc;
+        const edit = this.getEdit(key);
+        const colors = this.entryColors(entry);
+        $('ctxFontFamily').value = edit ? edit.family : d.family;
+        $('ctxFontSize').value = round2(edit ? edit.fontSize : d.fontSize);
+        $('ctxTextColor').value = safeHex(edit ? (edit.customInk || edit.ink) : colors.ink);
+        $('ctxBgColor').value = safeHex(edit ? edit.paper : colors.paper, '#ffffff');
+        $('detectedFontLabel').textContent = `פונט: ${d.fontLabel || 'Auto'}`;
+        this.setBoldButton(edit ? edit.bold : d.bold);
+        this.setAlignButtons(edit ? edit.align : d.align);
+        this.checkOverflow(entry);
+    }
+
+    resetToolbarLabels() {
+        $('detectedFontLabel').textContent = 'פונט: —';
+        $('detectedSpacingLabel').textContent = 'עיגון: —';
+    }
+
+    setBoldButton(isBold) {
+        const b = $('ctxBoldBtn');
+        b.classList.toggle('bg-purple-100', isBold);
+        b.classList.toggle('text-purple-700', isBold);
+        b.classList.toggle('border-purple-300', isBold);
+    }
+
+    setAlignButtons(align) {
+        const labels = { right: 'עיגון: ימין (שומר על גבול עמודה)', left: 'עיגון: שמאל (מתרחב ימינה)', center: 'עיגון: מרכז', fit: 'עיגון: התאמה לתא' };
+        $('detectedSpacingLabel').textContent = labels[align] || '—';
+        document.querySelectorAll('.align-btn').forEach(btn => {
+            const on = btn.dataset.align === align;
+            btn.classList.toggle('bg-white', on);
+            btn.classList.toggle('shadow-sm', on);
+            btn.classList.toggle('text-purple-700', on);
+            btn.classList.toggle('font-semibold', on);
+        });
+    }
+
+    /** מיישם שינוי מסרגל הכלים על השדה/הפריט הנבחר */
+    applyToSelection(mutator, { commitNow = false } = {}) {
+        const item = this.selectedTextItem();
+        if (item) {
+            mutator(null, item);
+            this.renderItems();
+            commitNow ? this.commit() : this.scheduleCommit();
+            return;
+        }
+        const key = this.selectedSpanKey;
+        if (!key || !this.spanIndex.has(key)) return;
+        const edit = this.ensureEdit(key);
+        if (!edit) return;
+        mutator(edit, null);
+        this.pruneEdit(key);
+        const entry = this.spanIndex.get(key);
+        this.layoutSpan(entry);
+        this.selectSpan(key);
+        commitNow ? this.commit() : this.scheduleCommit();
+    }
+
+    resetSelectedField() {
+        const key = this.selectedSpanKey;
+        const entry = key && this.spanIndex.get(key);
+        if (!entry) return;
+        const pe = this.model.textEdits[this.pageIdx];
+        if (pe && pe[key]) {
+            delete pe[key];
+            if (!Object.keys(pe).length) delete this.model.textEdits[this.pageIdx];
+        }
+        entry.el.textContent = entry.desc.str;
+        this.layoutSpan(entry);
+        this.selectSpan(key);
+        this.commit();
+        this.toast('השדה שוחזר למקור');
+    }
+
+    runLocalAIFieldDetection() {
+        let count = 0;
+        this.spanIndex.forEach(({ el, desc }) => {
+            const txt = desc.str.trim();
+            if (/^[\d,.\-₪$€%\/]+$/.test(txt) || /\d{2,}/.test(txt)) { el.classList.add('ai-detected-field'); count++; }
+        });
+        this.toast(`זוהו ${count} שדות מספריים ותאריכים לעריכה מהירה`);
+    }
+
+    toggleMergeLines() {
+        const idx = this.pageIdx;
+        const merged = this.model.merged.includes(idx);
+        if (merged) {
+            const edits = this.model.textEdits[idx] || {};
+            if (Object.keys(edits).some(k => k.startsWith('m:'))) {
+                this.toast('יש שורות מאוחדות שנערכו — שחזר אותן לפני ביטול האיחוד', 'warn');
+                return;
+            }
+            this.model.merged = this.model.merged.filter(p => p !== idx);
+        } else {
+            this.model.merged.push(idx);
+        }
+        this.blurActive();
+        this.buildTextLayer();
+        this.updateNav();
+        this.commit();
+        this.toast(merged ? 'האיחוד בוטל' : 'מילים באותה שורה אוחדו לעריכה רציפה (עמודות הטבלה נשמרו)');
+    }
+
+    /* -------------------- OCR -------------------- */
+    ensureTesseract() {
+        if (typeof window.Tesseract !== 'undefined') return Promise.resolve(window.Tesseract);
+        if (!this.tesseractPromise) {
+            this.tesseractPromise = loadScript(TESSERACT.src, TESSERACT.integrity)
+                .then(() => window.Tesseract)
+                .catch(e => { this.tesseractPromise = null; throw e; });
+        }
+        return this.tesseractPromise;
+    }
+
+    /** Tesseract מדווח חלק מהשגיאות רק דרך errorHandler (בלי לדחות את ה-Promise) — מתחרים מול ערוץ השגיאות + timeout */
+    ocrGuard(promise, ms) {
+        let off;
+        const fail = new Promise((_, reject) => {
+            const listener = (err) => reject(err instanceof Error ? err : new Error(String(err)));
+            this.ocrErrorListeners.add(listener);
+            const timer = setTimeout(() => reject(new Error('הזיהוי ארך זמן רב מדי')), ms);
+            off = () => { this.ocrErrorListeners.delete(listener); clearTimeout(timer); };
+        });
+        return Promise.race([promise, fail]).finally(off);
+    }
+
+    async resetOcrWorker() {
+        const p = this.ocrWorkerPromise;
+        this.ocrWorkerPromise = null;
+        if (p) { try { (await Promise.race([p, sleep(50)]))?.terminate?.(); } catch { /* ignore */ } }
+    }
+
+    getOcrWorker() {
+        if (!this.ocrWorkerPromise) {
+            this.ocrWorkerPromise = (async () => {
+                const T = await this.ensureTesseract();
+                return T.createWorker('heb+eng', 1, {
+                    errorHandler: (err) => { console.warn('Tesseract worker error:', err); this.ocrErrorListeners.forEach(fn => fn(err)); },
+                    logger: (m) => {
+                        if (m.status === 'recognizing text') this.setOcrLabel(`מזהה (${Math.round((m.progress || 0) * 100)}%)`);
+                        else if (/load/i.test(m.status || '')) this.setOcrLabel('טוען מנוע...');
+                    }
+                });
+            })().catch(e => { this.ocrWorkerPromise = null; throw e; });
+        }
+        return this.ocrWorkerPromise;
+    }
+
+    setOcrLabel(t) { $('btnRunOcrLabel').textContent = t; }
+
+    async runOcr(pageIdx, { auto = false } = {}) {
+        if (this.ocrRunning.has(pageIdx)) { if (!auto) this.toast('הזיהוי כבר רץ בעמוד זה'); return; }
+        const hasOcrEdits = Object.values(this.model.textEdits[pageIdx] || {}).some(e => e.source === 'ocr');
+        if (!auto && hasOcrEdits) { this.toast('בעמוד זה יש שדות OCR שנערכו — הזיהוי לא יורץ מחדש', 'warn'); return; }
+        this.ocrRunning.add(pageIdx);
+        const doc = this.pdfDoc, bytes = this.pdfBytes;
+        try {
+            this.setOcrLabel('מכין...');
+            if (!auto) this.toast('סורק את העמוד ומזהה טקסט (מקומית בדפדפן)...');
+            else this.toast('העמוד נראה סרוק — מפעיל זיהוי טקסט אוטומטי...');
+            const worker = await this.ocrGuard(this.getOcrWorker(), 180000); // כולל הורדת מודל השפה בפעם הראשונה
+            const page = await doc.getPage(pageIdx + 1);
+            const k = CFG.OCR_SCALE;
+            const canvas = await this.renderPageToCanvas(page, k, pageIdx);
+            const { data } = await this.ocrGuard(worker.recognize(canvas), 180000);
+            if (doc !== this.pdfDoc || bytes !== this.pdfBytes) return; // המסמך השתנה בזמן הזיהוי
+            const pdfDescs = this.textCache.get(`${this.bytesId(bytes)}:${pageIdx}`) || [];
+            const pdfRects = pdfDescs.map(d => [d.x, d.baseline - d.fontSize * 0.8, d.x + d.width, d.baseline + d.fontSize * 0.2]);
+            const descs = [];
+            for (const w of data.words || []) {
+                const text = (w.text || '').trim();
+                if (!text || (w.confidence || 0) < CFG.OCR_MIN_CONFIDENCE) continue;
+                const b = w.bbox;
+                const x0 = b.x0 / k, y0 = b.y0 / k, x1 = b.x1 / k, y1 = b.y1 / k;
+                if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+                if (pdfRects.some(r => rectsOverlap([x0, y0, x1, y1], r, 1))) continue;
+                const hasBase = w.baseline && Number.isFinite(w.baseline.y0) && w.baseline.y0 > b.y0;
+                const baseline = hasBase ? w.baseline.y0 / k : y1 - (y1 - y0) * 0.18;
+                const fontSize = clamp((baseline - y0) / 0.74, 5, (y1 - y0) * 1.3);
+                const isRtl = HEB_RE.test(text);
+                descs.push({
+                    key: 'o' + descs.length, str: text, x: round2(x0), width: round2(x1 - x0), baseline: round2(baseline),
+                    fontSize: round2(fontSize), family: 'sans', bold: false, isRtl, line: -1, source: 'ocr', fontLabel: 'OCR',
+                    align: isRtl || this.isNumericCell(text) ? 'right' : 'left'
+                });
+            }
+            this.model.ocr[pageIdx] = descs;
+            this.commit();
+            if (pageIdx === this.pageIdx) this.buildTextLayer();
+            if (descs.length) this.toast(`זוהו ${descs.length} מילים בעמוד ${pageIdx + 1} — לחץ על מילה כדי לערוך`, 'success');
+            else if (!auto) this.toast('לא נמצא טקסט חדש בתמונה');
+        } catch (err) {
+            console.error('OCR error:', err);
+            await this.resetOcrWorker();
+            const net = /network|fetch|traineddata|404/i.test(String(err && err.message));
+            this.toast(net ? 'לא ניתן להוריד את מודל זיהוי הטקסט — בדוק חיבור לאינטרנט ונסה שוב' : 'שגיאה בזיהוי הטקסט: ' + this.errorMessage(err), 'error');
+        } finally {
+            this.ocrRunning.delete(pageIdx);
+            this.setOcrLabel('OCR');
+        }
+    }
+
+    /* -------------------- מחק קסם -------------------- */
+    eventToV(e) {
+        const r = this.dom.page.getBoundingClientRect();
+        return [
+            round2(clamp((e.clientX - r.left) / this.scale, 0, this.pageV.w)),
+            round2(clamp((e.clientY - r.top) / this.scale, 0, this.pageV.h))
+        ];
+    }
+
+    onEraserDown(e) {
+        if (this.tool !== 'magic-eraser' || e.button > 0) return;
+        e.preventDefault();
+        this.dom.eraser.setPointerCapture(e.pointerId);
+        const p = this.eventToV(e);
+        this.stroke = { page: this.pageIdx, r: round2(this.brushSize / this.scale), pts: [p] };
+        applyStroke(this.baseCtx, this.dom.base, this.stroke, this.k, 0);
+    }
+
+    onEraserMove(e) {
+        if (this.tool !== 'magic-eraser') return;
+        const c = this.dom.cursor;
+        c.style.display = 'block';
+        c.style.left = e.clientX + 'px';
+        c.style.top = e.clientY + 'px';
+        c.style.width = c.style.height = this.brushSize * 2 + 'px';
+        if (!this.stroke) return;
+        const p = this.eventToV(e);
+        const last = this.stroke.pts[this.stroke.pts.length - 1];
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) < this.stroke.r * 0.25) return;
+        this.stroke.pts.push(p);
+        applyStroke(this.baseCtx, this.dom.base, this.stroke, this.k, this.stroke.pts.length - 1);
+    }
+
+    onEraserUp() {
+        if (!this.stroke) return;
+        this.model.strokes.push(this.stroke);
+        this.stroke = null;
+        this.commit();
+    }
+
+    /* -------------------- אובייקטים ממוקמים -------------------- */
+    selectedTextItem() {
+        const it = this.selectedItemId && this.model.items.find(i => i.id === this.selectedItemId);
+        return it && TEXT_KINDS.has(it.kind) ? it : null;
+    }
+
+    selectItem(id) {
+        this.selectedItemId = id;
+        this.dom.objects.querySelectorAll('.placed-item').forEach(el => el.classList.toggle('selected-item', el.dataset.id === id));
+        const ti = this.selectedTextItem();
+        if (ti) {
+            this.selectedSpanKey = null;
+            $('ctxControls').classList.remove('disabled');
+            $('ctxFontSize').value = ti.fontSize;
+            $('ctxTextColor').value = safeHex(ti.color);
+            $('ctxFontFamily').value = ti.family || 'sans';
+            this.setBoldButton(!!ti.bold);
+            $('detectedFontLabel').textContent = 'פונט: טקסט חופשי';
+        } else if (!this.selectedSpanKey) {
+            $('ctxControls').classList.add('disabled');
+        }
+    }
+
+    visibleCenterV() {
+        const pr = this.dom.page.getBoundingClientRect();
+        const vr = this.dom.viewport.getBoundingClientRect();
+        const cx = (Math.max(pr.left, vr.left) + Math.min(pr.right, vr.right)) / 2;
+        const cy = (Math.max(pr.top, vr.top) + Math.min(pr.bottom, vr.bottom)) / 2;
+        return [clamp((cx - pr.left) / this.scale, 0, this.pageV.w), clamp((cy - pr.top) / this.scale, 0, this.pageV.h)];
+    }
+
+    clampRect(r) {
+        const w = r[2] - r[0], h = r[3] - r[1];
+        const x0 = clamp(r[0], -w * 0.5, this.pageV.w - w * 0.5);
+        const y0 = clamp(r[1], -h * 0.5, this.pageV.h - h * 0.5);
+        return [round2(x0), round2(y0), round2(x0 + w), round2(y0 + h)];
+    }
+
+    addItem(item, { focus = false } = {}) {
+        item.id = 'it_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        item.page = this.pageIdx;
+        item.rect = this.clampRect(item.rect);
+        this.model.items.push(item);
+        this.renderItems();
+        this.selectItem(item.id);
+        this.commit();
+        if (focus) {
+            const el = this.dom.objects.querySelector(`[data-id="${item.id}"] .pt-edit`);
+            if (el) {
+                el.focus();
+                const range = document.createRange();
+                range.selectNodeContents(el.firstChild || el);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }
+        }
+        return item;
+    }
+
+    removeItem(id) {
+        const before = this.model.items.length;
+        this.model.items = this.model.items.filter(i => i.id !== id);
+        if (this.model.items.length === before) return;
+        if (this.selectedItemId === id) this.selectItem(null);
+        this.renderItems();
+        this.commit();
+    }
+
+    renderItems() {
+        const layer = this.dom.objects;
+        const focusedId = document.activeElement && document.activeElement.closest && document.activeElement.closest('.placed-item')?.dataset.id;
+        layer.textContent = '';
+        for (const it of this.model.items) {
+            if (it.page === this.pageIdx) layer.appendChild(this.createItemEl(it));
+        }
+        if (focusedId) layer.querySelector(`[data-id="${focusedId}"] .pt-edit`)?.focus();
+    }
+
+    createItemEl(it) {
+        const s = this.scale;
+        const el = document.createElement('div');
+        el.className = 'placed-item' + (it.id === this.selectedItemId ? ' selected-item' : '');
+        el.dataset.id = it.id;
+        el.style.left = it.rect[0] * s + 'px';
+        el.style.top = it.rect[1] * s + 'px';
+        if (TEXT_KINDS.has(it.kind)) {
+            el.classList.add('placed-text');
+            const ed = document.createElement('div');
+            ed.className = 'pt-edit';
+            ed.contentEditable = EDITABLE_MODE;
+            ed.spellcheck = false;
+            ed.textContent = it.text;
+            ed.dir = HEB_RE.test(it.text || '') ? 'rtl' : 'ltr';
+            Object.assign(ed.style, {
+                fontSize: it.fontSize * s + 'px', fontFamily: cssFont(it.family || 'sans'), fontWeight: it.bold ? '700' : '400',
+                color: safeHex(it.color), padding: `${CFG.ITEM_PAD_Y * s}px ${CFG.ITEM_PAD_X * s}px`, lineHeight: String(CFG.ITEM_LINE_HEIGHT)
+            });
+            el.appendChild(ed);
+        } else {
+            el.style.width = (it.rect[2] - it.rect[0]) * s + 'px';
+            el.style.height = (it.rect[3] - it.rect[1]) * s + 'px';
+            const color = safeHex(it.color, '#2563eb');
+            if (it.kind === 'check') {
+                el.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" style="pointer-events:none"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+            } else if (it.kind === 'circle') {
+                el.style.border = `${Math.max(1.5, 1.5 * s)}px solid ${color}`;
+                el.style.borderRadius = '9999px';
+            } else if (it.kind === 'highlight') {
+                el.style.backgroundColor = 'rgba(253, 224, 71, 0.42)';
+                el.style.mixBlendMode = 'multiply';
+            } else if (it.kind === 'blackout') {
+                el.style.backgroundColor = '#000';
+            } else if (it.assetId && this.assets.has(it.assetId)) {
+                const img = document.createElement('img');
+                img.src = this.assets.get(it.assetId).url;
+                img.alt = '';
+                img.draggable = false;
+                el.appendChild(img);
+            }
+            const handle = document.createElement('div');
+            handle.className = 'resize-handle';
+            el.appendChild(handle);
+        }
+        const del = document.createElement('button');
+        del.className = 'del-item-btn';
+        del.type = 'button';
+        del.setAttribute('aria-label', 'מחק');
+        del.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+        el.appendChild(del);
+        return el;
+    }
+
+    onItemPointerDown(e) {
+        const el = e.target.closest('.placed-item');
+        if (!el || e.button > 0) return;
+        const it = this.model.items.find(i => i.id === el.dataset.id);
+        if (!it) return;
+        if (e.target.closest('.del-item-btn')) { e.preventDefault(); e.stopPropagation(); this.removeItem(it.id); return; }
+        e.stopPropagation();
+        const editing = TEXT_KINDS.has(it.kind) && el.contains(document.activeElement) && e.target.closest('.pt-edit');
+        if (editing) return; // מאפשר מיקום סמן בתוך הטקסט
+        e.preventDefault();
+        this.blurActive();
+        this.selectSpan(null);
+        this.selectItem(it.id);
+        if (!el.isConnected) return;
+        try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        this.drag = {
+            el, it, pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false,
+            mode: e.target.closest('.resize-handle') ? 'resize' : 'move',
+            rect: [...it.rect], fontSize: it.fontSize
+        };
+    }
+
+    onItemPointerMove(e) {
+        const d = this.drag;
+        if (!d || e.pointerId !== d.pointerId) return;
+        const dx = (e.clientX - d.sx) / this.scale, dy = (e.clientY - d.sy) / this.scale;
+        if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
+        d.moved = true;
+        const s = this.scale;
+        const [x0, y0, x1, y1] = d.rect;
+        if (d.mode === 'move') {
+            d.it.rect = this.clampRect([x0 + dx, y0 + dy, x1 + dx, y1 + dy]);
+            d.el.style.left = d.it.rect[0] * s + 'px';
+            d.el.style.top = d.it.rect[1] * s + 'px';
+        } else {
+            let w = Math.max(8, x1 - x0 + dx), h = Math.max(8, y1 - y0 + dy);
+            if (ASPECT_KINDS.has(d.it.kind)) {
+                const ar = (x1 - x0) / Math.max(1, y1 - y0);
+                if (Math.abs(dx) > Math.abs(dy)) h = w / ar; else w = h * ar;
+            }
+            d.it.rect = [x0, y0, round2(x0 + w), round2(y0 + h)];
+            d.el.style.width = w * s + 'px';
+            d.el.style.height = h * s + 'px';
+        }
+    }
+
+    onItemPointerUp(e) {
+        const d = this.drag;
+        if (!d || e.pointerId !== d.pointerId) return;
+        this.drag = null;
+        if (d.moved) { this.commit(); return; }
+        if (TEXT_KINDS.has(d.it.kind)) d.el.querySelector('.pt-edit')?.focus(); // קליק בלי גרירה → מצב עריכה
+    }
+
+    /* -------------------- כלי מיקום (קליק / גרירה) -------------------- */
+    onPagePointerDown(e) {
+        if (e.button > 0) return;
+        if (!PLACE_TOOLS.has(this.tool)) {
+            // קליק על אזור ריק → ביטול בחירה
+            if (this.tool === 'text-edit' && !e.target.closest('.pdf-span-node') && !e.target.closest('.placed-item')) {
+                this.selectItem(null);
+                this.selectSpan(null);
+            }
+            return;
+        }
+        if (e.target.closest('.placed-item')) return;
+        e.preventDefault();
+        this.swallowMouseDown = true; // הכלי עשוי להתחלף בתוך האירוע — mousedown שאחריו לא ישנה פוקוס
+        const p = this.eventToV(e);
+        if (DRAW_TOOLS.has(this.tool)) {
+            const el = document.createElement('div');
+            el.className = 'draw-preview';
+            this.dom.page.appendChild(el);
+            this.dom.page.setPointerCapture(e.pointerId);
+            this.drawState = { start: p, cur: p, el, pointerId: e.pointerId };
+            this.updateDrawPreview();
+        } else {
+            this.placeAt(p);
+        }
+    }
+
+    updateDrawPreview() {
+        const { start, cur, el } = this.drawState;
+        const s = this.scale;
+        Object.assign(el.style, {
+            left: Math.min(start[0], cur[0]) * s + 'px', top: Math.min(start[1], cur[1]) * s + 'px',
+            width: Math.abs(cur[0] - start[0]) * s + 'px', height: Math.abs(cur[1] - start[1]) * s + 'px'
+        });
+    }
+
+    onPagePointerMove(e) {
+        if (!this.drawState || e.pointerId !== this.drawState.pointerId) return;
+        this.drawState.cur = this.eventToV(e);
+        this.updateDrawPreview();
+    }
+
+    onPagePointerUp(e) {
+        const st = this.drawState;
+        if (!st || e.pointerId !== st.pointerId) return;
+        this.drawState = null;
+        st.el.remove();
+        const [sx, sy] = st.start, [cx, cy] = st.cur;
+        let rect = [Math.min(sx, cx), Math.min(sy, cy), Math.max(sx, cx), Math.max(sy, cy)];
+        const tiny = rect[2] - rect[0] < 4 && rect[3] - rect[1] < 4;
+        const kind = this.tool === 'add-circle' ? 'circle' : this.tool;
+        if (tiny) {
+            const [hw, hh] = kind === 'circle' ? [18, 11] : [45, 7];
+            rect = [sx - hw, sy - hh, sx + hw, sy + hh];
+        }
+        this.addItem({ kind, rect, color: kind === 'circle' ? '#2563eb' : undefined });
+    }
+
+    placeAt([x, y]) {
+        if (this.tool === 'add-text') {
+            this.addItem({ kind: 'text', rect: [x, y - 8, x + 80, y + 8], text: 'טקסט חדש', color: '#111827', fontSize: 12, family: 'sans', bold: false }, { focus: true });
+            this.setTool('text-edit');
+        } else if (this.tool === 'add-date') {
+            const today = new Date().toLocaleDateString('he-IL');
+            this.addItem({ kind: 'date', rect: [x, y - 8, x + 75, y + 8], text: today, color: '#111827', fontSize: 11, family: 'sans', bold: false });
+            this.setTool('text-edit');
+        } else if (this.tool === 'add-check') {
+            this.addItem({ kind: 'check', rect: [x - 8, y - 8, x + 8, y + 8], color: '#059669' });
+        }
+    }
+
+    /* -------------------- חתימה -------------------- */
+    initSignaturePad() {
+        const canvas = $('sigPadCanvas');
+        const ctx = canvas.getContext('2d');
+        const pad = { drawing: false, hasInk: false, last: null };
+        this.sigPad = pad;
+
+        const resize = () => {
+            const r = canvas.getBoundingClientRect();
+            if (!r.width) return;
+            canvas.width = Math.round(r.width * this.dpr);
+            canvas.height = Math.round(r.height * this.dpr);
+            ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+            pad.hasInk = false;
+            $('sigPadHint').classList.remove('hidden');
+        };
+        this.resizeSigPad = resize;
+        const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+        canvas.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            canvas.setPointerCapture(e.pointerId);
+            pad.drawing = true;
+            pad.last = pos(e);
+            ctx.beginPath();
+            ctx.arc(pad.last[0], pad.last[1], 1.3, 0, Math.PI * 2);
+            ctx.fillStyle = this.sigColor;
+            ctx.fill();
+            pad.hasInk = true;
+            $('sigPadHint').classList.add('hidden');
+        });
+        canvas.addEventListener('pointermove', (e) => {
+            if (!pad.drawing) return;
+            const p = pos(e);
+            ctx.strokeStyle = this.sigColor;
+            ctx.lineWidth = e.pointerType === 'pen' && e.pressure ? 1.5 + e.pressure * 2.5 : 2.6;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(pad.last[0], pad.last[1]);
+            ctx.lineTo(p[0], p[1]);
+            ctx.stroke();
+            pad.last = p;
+        });
+        const end = () => { pad.drawing = false; };
+        canvas.addEventListener('pointerup', end);
+        canvas.addEventListener('pointercancel', end);
+
+        $('btnClearSig').addEventListener('click', () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            pad.hasInk = false;
+            $('sigPadHint').classList.remove('hidden');
+        });
+
+        document.querySelectorAll('.sig-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.sig-tab').forEach(t => t.classList.remove('border-b-2', 'border-indigo-600', 'text-indigo-600', 'bg-indigo-50/40'));
+                tab.classList.add('border-b-2', 'border-indigo-600', 'text-indigo-600', 'bg-indigo-50/40');
+                const isDraw = tab.dataset.sigtab === 'draw';
+                $('sigTabDraw').classList.toggle('hidden', !isDraw);
+                $('sigTabType').classList.toggle('hidden', isDraw);
+                if (isDraw) requestAnimationFrame(resize); else $('sigTypeInput').focus();
+            });
+        });
+        $('sigTypeInput').addEventListener('input', (e) => {
+            $('sigTypePreview').textContent = e.target.value.trim() || 'ישראל ישראלי';
+        });
+        document.querySelectorAll('.sig-color-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                this.sigColor = btn.dataset.sigcolor;
+                $('sigTypePreview').style.color = this.sigColor;
+                document.querySelectorAll('.sig-color-btn').forEach(b => b.classList.remove('ring-2', 'ring-offset-1', 'ring-blue-900'));
+                btn.classList.add('ring-2', 'ring-offset-1', 'ring-blue-900');
+            });
+        });
+        $('btnCloseSigModal').addEventListener('click', () => this.closeSignatureModal());
+        $('btnCancelSig').addEventListener('click', () => this.closeSignatureModal());
+        $('signatureModal').addEventListener('pointerdown', (e) => { if (e.target.id === 'signatureModal') this.closeSignatureModal(); });
+        $('btnInsertSig').addEventListener('click', () => this.insertSignature());
+    }
+
+    openSignatureModal() {
+        $('signatureModal').classList.remove('hidden');
+        requestAnimationFrame(() => this.resizeSigPad());
+    }
+    closeSignatureModal() {
+        $('signatureModal').classList.add('hidden');
+        if (this.tool === 'signature') this.setTool('text-edit');
+    }
+
+    async insertSignature() {
+        const isType = !$('sigTabType').classList.contains('hidden');
+        let canvas;
+        if (isType) {
+            const text = $('sigTypeInput').value.trim();
+            if (!text) { this.toast('הקלד שם לחתימה', 'warn'); return; }
+            try { await Promise.race([document.fonts.load("600 64px 'Caveat'"), sleep(1500)]); } catch { /* fallback font */ }
+            const font = "600 64px 'Caveat', 'Heebo', cursive";
+            const m = document.createElement('canvas').getContext('2d');
+            m.font = font;
+            const w = Math.ceil(m.measureText(text).width) + 24;
+            canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = 96;
+            const c = canvas.getContext('2d');
+            c.font = font;
+            c.fillStyle = this.sigColor;
+            c.textBaseline = 'middle';
+            c.direction = HEB_RE.test(text) ? 'rtl' : 'ltr';
+            c.textAlign = 'center';
+            c.fillText(text, w / 2, 50);
+        } else {
+            if (!this.sigPad.hasInk) { this.toast('צייר חתימה לפני ההוספה', 'warn'); return; }
+            canvas = this.trimCanvas($('sigPadCanvas'));
+            if (!canvas) { this.toast('החתימה ריקה', 'warn'); return; }
+        }
+        const bytes = await canvasToBytes(canvas, 'image/png');
+        const assetId = this.addAsset(bytes, 'image/png');
+        const h = 42, w = Math.min(220, h * canvas.width / canvas.height);
+        const hh = w / (canvas.width / canvas.height);
+        const [cx, cy] = this.visibleCenterV();
+        this.closeSignatureModal();
+        this.addItem({ kind: 'signature', assetId, rect: [cx - w / 2, cy - hh / 2, cx + w / 2, cy + hh / 2] });
+        this.toast('החתימה נוספה — גרור אותה למקום הרצוי ✍️', 'success');
+    }
+
+    trimCanvas(src) {
+        const ctx = src.getContext('2d');
+        const { width, height } = src;
+        const data = ctx.getImageData(0, 0, width, height).data;
+        let x0 = width, y0 = height, x1 = -1, y1 = -1;
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                if (data[(y * width + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            }
+        }
+        if (x1 < 0) return null;
+        const pad = 6;
+        x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(width - 1, x1 + pad); y1 = Math.min(height - 1, y1 + pad);
+        const out = document.createElement('canvas');
+        out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+        out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+        return out;
+    }
+
+    addAsset(bytes, mime) {
+        const id = 'as_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        this.assets.set(id, { bytes, mime, url: URL.createObjectURL(new Blob([bytes], { type: mime })) });
+        return id;
+    }
+
+    async insertImageStamp(file) {
+        if (!file) return;
+        await this.runExclusive('מעבד תמונה...', async () => {
+            if ((await sniffFileKind(file)) !== 'image') throw new Error('הקובץ אינו תמונה נתמכת');
+            const img = await decodeImage(file);
+            const canvas = imageToCanvas(img, 2000);
+            const isJpeg = /jpe?g/i.test(file.type || '');
+            const mime = isJpeg ? 'image/jpeg' : 'image/png';
+            const bytes = await canvasToBytes(canvas, mime, 0.92);
+            const assetId = this.addAsset(bytes, mime);
+            const ar = canvas.width / canvas.height;
+            const max = 160;
+            const w = ar >= 1 ? max : max * ar, h = ar >= 1 ? max / ar : max;
+            const [cx, cy] = this.visibleCenterV();
+            this.addItem({ kind: 'image', assetId, rect: [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2] });
+            this.toast('התמונה/חותמת נוספה — גרור למיקום הרצוי', 'success');
+        });
+    }
+
+    /* -------------------- ניהול עמודים -------------------- */
+    async renderThumbnails() {
+        if (!this.pdfDoc) return;
+        const seq = ++this.thumbSeq;
+        const list = this.dom.thumbs;
+        list.textContent = '';
+        this.thumbsStale = false;
+        const doc = this.pdfDoc;
+        const observer = new IntersectionObserver((entries) => {
+            for (const en of entries) {
+                if (!en.isIntersecting) continue;
+                observer.unobserve(en.target);
+                this.drawThumb(doc, seq, en.target);
+            }
+        }, { root: list, rootMargin: '200px' });
+        this.thumbObserver?.disconnect();
+        this.thumbObserver = observer;
+        for (let p = 1; p <= this.numPages; p++) {
+            const card = document.createElement('div');
+            card.className = 'thumb-card p-2 rounded-xl border border-gray-200 bg-white flex flex-col items-center gap-1.5 cursor-pointer';
+            card.dataset.page = String(p);
+            card.innerHTML = `
+                <div class="thumb-slot w-full flex items-center justify-center bg-gray-50 rounded" style="min-height:120px"><div class="spinner" style="width:18px;height:18px;border-width:2px"></div></div>
+                <div class="w-full flex items-center justify-between text-[11px] text-gray-600 pt-1">
+                    <span class="font-bold">עמוד ${p}</span>
+                    <div class="flex gap-0.5">
+                        <button data-op="up" class="px-1 py-0.5 rounded bg-gray-100 hover:bg-gray-200 disabled:opacity-30" title="הזז למעלה" ${p === 1 ? 'disabled' : ''}><i class="fa-solid fa-arrow-up"></i></button>
+                        <button data-op="down" class="px-1 py-0.5 rounded bg-gray-100 hover:bg-gray-200 disabled:opacity-30" title="הזז למטה" ${p === this.numPages ? 'disabled' : ''}><i class="fa-solid fa-arrow-down"></i></button>
+                        <button data-op="rotate" class="px-1 py-0.5 rounded bg-gray-100 hover:bg-gray-200" title="סובב 90°"><i class="fa-solid fa-rotate-right"></i></button>
+                        ${this.numPages > 1 ? '<button data-op="delete" class="px-1 py-0.5 rounded bg-red-50 text-red-600 hover:bg-red-100" title="מחק עמוד"><i class="fa-solid fa-trash"></i></button>' : ''}
+                    </div>
+                </div>`;
+            list.appendChild(card);
+            observer.observe(card);
+        }
+        this.highlightThumb();
+    }
+
+    async drawThumb(doc, seq, card) {
+        try {
+            const p = Number(card.dataset.page);
+            const page = await doc.getPage(p);
+            if (seq !== this.thumbSeq) return;
+            const vp = page.getViewport({ scale: 1 });
+            const k = 160 / Math.max(vp.width, vp.height);
+            const canvas = await this.renderPageToCanvas(page, k * this.dpr, p - 1);
+            if (seq !== this.thumbSeq) return;
+            canvas.style.width = vp.width * k + 'px';
+            canvas.style.height = vp.height * k + 'px';
+            canvas.className = 'shadow-sm';
+            const slot = card.querySelector('.thumb-slot');
+            slot.textContent = '';
+            slot.style.minHeight = '';
+            slot.appendChild(canvas);
+        } catch (e) { if (seq === this.thumbSeq) console.warn('thumb failed', e); }
+    }
+
+    highlightThumb() {
+        this.dom.thumbs.querySelectorAll('.thumb-card').forEach(c => c.classList.toggle('current', Number(c.dataset.page) === this.currentPage));
+    }
+
+    pageHasChanges(idx) {
+        return !!(this.model.textEdits[idx] && Object.keys(this.model.textEdits[idx]).length) ||
+            this.model.strokes.some(s => s.page === idx) || this.model.items.some(i => i.page === idx);
+    }
+
+    /** ממפה מחדש אינדקסי עמודים בכל המודל (מחיקה/הזזה) */
+    remapPages(fn) {
+        const m = this.model;
+        const te = {}, ocr = {};
+        for (const [k, v] of Object.entries(m.textEdits)) { const n = fn(Number(k)); if (n !== null) te[n] = v; }
+        for (const [k, v] of Object.entries(m.ocr)) { const n = fn(Number(k)); if (n !== null) ocr[n] = v; }
+        m.textEdits = te;
+        m.ocr = ocr;
+        m.strokes = m.strokes.filter(s => fn(s.page) !== null).map(s => ({ ...s, page: fn(s.page) }));
+        m.items = m.items.filter(i => fn(i.page) !== null).map(i => ({ ...i, page: fn(i.page) }));
+        m.merged = m.merged.map(fn).filter(n => n !== null);
+    }
+
+    async pageOp(op, p) {
+        if (!this.editable.ok) { this.toast(`${this.editable.reason} — לא ניתן לשנות את מבנה העמודים`, 'warn'); return; }
+        const idx = p - 1;
+        if (op === 'delete' && this.pageHasChanges(idx) && !confirm(`בעמוד ${p} יש שינויים. למחוק אותו?`)) return;
+        if (op === 'rotate') {
+            const hasText = (this.model.textEdits[idx] && Object.keys(this.model.textEdits[idx]).length) || this.model.ocr[idx];
+            if (hasText && !confirm('סיבוב העמוד יבטל את עריכות הטקסט וזיהוי ה-OCR בעמוד זה. להמשיך?')) return;
+        }
+        this.blurActive();
+        await this.runExclusive('מעדכן עמודים...', async () => {
+            const doc = await PDFLib.PDFDocument.load(this.pdfBytes, { updateMetadata: false });
+            let newCurrent = this.currentPage;
+            if (op === 'rotate') {
+                const vp = (await this.pdfDoc.getPage(p)).getViewport({ scale: 1 });
+                const H = vp.height;
+                const pg = doc.getPage(idx);
+                pg.setRotation(PDFLib.degrees((pg.getRotation().angle + 90) % 360));
+                // סיבוב 90° עם כיוון השעון: (x,y) → (H − y, x)
+                const m = this.model;
+                m.items = m.items.map(it => it.page !== idx ? it : { ...it, rect: [round2(H - it.rect[3]), it.rect[0], round2(H - it.rect[1]), it.rect[2]] });
+                m.strokes = m.strokes.map(s => s.page !== idx ? s : { ...s, pts: s.pts.map(([x, y]) => [round2(H - y), x]) });
+                delete m.textEdits[idx];
+                delete m.ocr[idx];
+                m.merged = m.merged.filter(i => i !== idx);
+            } else if (op === 'delete') {
+                doc.removePage(idx);
+                this.remapPages(i => (i === idx ? null : i > idx ? i - 1 : i));
+                if (newCurrent > p || newCurrent === this.numPages) newCurrent = Math.max(1, newCurrent - 1);
+            } else if (op === 'up' || op === 'down') {
+                const j = op === 'up' ? idx - 1 : idx + 1;
+                if (j < 0 || j >= doc.getPageCount()) return;
+                const pg = doc.getPage(idx);
+                doc.removePage(idx);
+                doc.insertPage(j, pg);
+                this.remapPages(i => (i === idx ? j : i === j ? idx : i));
+                if (newCurrent === p) newCurrent = j + 1; else if (newCurrent === j + 1) newCurrent = p;
+            }
+            const bytes = await doc.save();
+            await this.openPdfDoc(bytes);
+            this.currentPage = clamp(newCurrent, 1, this.numPages);
+            this.commit();
+            await this.renderPage(this.currentPage);
+            this.renderThumbnails();
+            const msgs = { rotate: `עמוד ${p} סובב ב-90°`, delete: `עמוד ${p} נמחק`, up: 'העמוד הוזז', down: 'העמוד הוזז' };
+            this.toast(msgs[op], 'success');
+        });
+    }
+
+    async mergePdf(file) {
+        if (!file) return;
+        if (!this.editable.ok) { this.toast(`${this.editable.reason} — לא ניתן למזג`, 'warn'); return; }
+        await this.runExclusive('ממזג קבצים...', async () => {
+            if ((await sniffFileKind(file)) !== 'pdf') throw new Error('ניתן למזג קבצי PDF בלבד');
+            const base = await PDFLib.PDFDocument.load(this.pdfBytes, { updateMetadata: false });
+            let donor;
+            try { donor = await PDFLib.PDFDocument.load(new Uint8Array(await file.arrayBuffer())); }
+            catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'הקובץ למיזוג מוצפן' : 'הקובץ למיזוג פגום'); }
+            const copied = await base.copyPages(donor, donor.getPageIndices());
+            copied.forEach(pg => base.addPage(pg));
+            await this.openPdfDoc(await base.save());
+            this.commit();
+            await this.renderPage(this.currentPage);
+            if (!this.dom.pagesPanel.classList.contains('hidden')) this.renderThumbnails();
+            this.toast(`מוזגו ${copied.length} עמודים נוספים למסמך!`, 'success');
+        });
+    }
+
+    /* -------------------- היסטוריה (Undo/Redo על המודל, לא על פיקסלים) -------------------- */
+    snapshotKey(model, bytes) { return this.bytesId(bytes) + '|' + JSON.stringify(model); }
+
+    scheduleCommit() {
+        clearTimeout(this.commitTimer);
+        this.commitTimer = setTimeout(() => this.commit(), CFG.COMMIT_DEBOUNCE_MS);
+    }
+
+    flushCommit() {
+        if (this.commitTimer) { clearTimeout(this.commitTimer); this.commitTimer = null; this.commit(); }
+    }
+
+    commit(force = false) {
+        clearTimeout(this.commitTimer);
+        this.commitTimer = null;
+        const key = this.snapshotKey(this.model, this.pdfBytes);
+        const top = this.history[this.histIdx];
+        if (!force && top && top.key === key) return;
+        this.history = this.history.slice(0, this.histIdx + 1);
+        // ckey = מה שמשפיע על הקובץ המיוצא (בלי תוצאות OCR) — לזיהוי "שינויים שלא נשמרו"
+        const ckey = this.bytesId(this.pdfBytes) + '|' + JSON.stringify({ ...this.model, ocr: null });
+        this.history.push({ key, ckey, bytes: this.pdfBytes, model: deepClone(this.model) });
+        if (this.history.length > CFG.HISTORY_LIMIT) this.history.shift();
+        this.histIdx = this.history.length - 1;
+        this.updateHistoryButtons();
+    }
+
+    async undo() {
+        this.flushCommit();
+        if (this.histIdx <= 0 || this.busy) return;
+        this.histIdx--;
+        await this.restore(this.history[this.histIdx]);
+    }
+
+    async redo() {
+        this.flushCommit();
+        if (this.histIdx >= this.history.length - 1 || this.busy) return;
+        this.histIdx++;
+        await this.restore(this.history[this.histIdx]);
+    }
+
+    async restore(snap) {
+        this.blurActive(false);
+        this.model = deepClone(snap.model);
+        this.selectedSpanKey = null;
+        this.selectedItemId = null;
+        $('ctxControls').classList.add('disabled');
+        if (snap.bytes !== this.pdfBytes) {
+            await this.runExclusive('משחזר...', async () => { await this.openPdfDoc(snap.bytes); });
+            if (!this.dom.pagesPanel.classList.contains('hidden')) this.renderThumbnails();
+        }
+        this.updateHistoryButtons();
+        await this.renderPage(this.currentPage);
+    }
+
+    updateHistoryButtons() {
+        $('btnUndo').disabled = this.histIdx <= 0;
+        $('btnRedo').disabled = this.histIdx >= this.history.length - 1;
+    }
+
+    isDirty() {
+        const top = this.history[this.histIdx];
+        return !!top && this.savedKey !== null && top.ckey !== this.savedKey;
+    }
+
+    /* -------------------- ייצוא -------------------- */
+    /** טקסט מוכן לציור: סדר חזותי + ריצות גופן, או fallback רסטרי */
+    async prepareText(fonts, text, size, family, bold, isRtl, color) {
+        const clean = (text || '').replace(/[\r\n\t]+/g, ' ');
+        const visual = Bidi.reorder(clean, isRtl);
+        const chain = await fonts.chain(family, bold);
+        const layout = fonts.layout(visual, size, chain);
+        if (layout) return { kind: 'vector', width: layout.width, runs: layout.runs };
+        const r = this.rasterText(clean, size, color, family, bold, isRtl);
+        return { kind: 'raster', width: r.widthPt, raster: r };
+    }
+
+    rasterText(text, sizePt, color, family, bold, isRtl) {
+        const hi = 4;
+        const font = `${bold ? 700 : 400} ${sizePt * hi}px ${cssFont(family)}`;
+        const m = document.createElement('canvas').getContext('2d');
+        m.font = font;
+        m.direction = isRtl ? 'rtl' : 'ltr';
+        const met = m.measureText(text);
+        const asc = Math.ceil(met.actualBoundingBoxAscent || sizePt * hi * 0.85);
+        const desc = Math.ceil(met.actualBoundingBoxDescent || sizePt * hi * 0.25);
+        const c = document.createElement('canvas');
+        c.width = Math.max(2, Math.ceil(met.width) + 4);
+        c.height = Math.max(2, asc + desc + 4);
+        const ctx = c.getContext('2d');
+        ctx.font = font;
+        ctx.direction = isRtl ? 'rtl' : 'ltr';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = safeHex(color);
+        ctx.fillText(text, 2, asc + 2);
+        return { canvas: c, widthPt: met.width / hi, heightPt: c.height / hi, descentPt: (desc + 2) / hi, offsetPt: 2 / hi };
+    }
+
+    async drawPrepared(out, page, prep, x, baselineY, size, color, ratio = 1) {
+        const scaled = ratio !== 1;
+        if (scaled) page.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(ratio, 0, 0, 1, x * (1 - ratio), 0));
+        if (prep.kind === 'vector') {
+            let cx = x;
+            const col = hexToPdfRgb(color);
+            for (const r of prep.runs) {
+                page.drawText(r.text, { x: cx, y: baselineY, size, font: r.font, color: col });
+                cx += r.width;
+            }
+        } else {
+            const r = prep.raster;
+            const png = await out.embedPng(await canvasToBytes(r.canvas, 'image/png'));
+            page.drawImage(png, { x: x - r.offsetPt, y: baselineY - r.descentPt, width: r.canvas.width / 4, height: r.heightPt });
+        }
+        if (scaled) page.pushOperators(PDFLib.popGraphicsState());
+    }
+
+    pagesToProcess() {
+        const set = new Set();
+        Object.keys(this.model.textEdits).forEach(k => { if (Object.keys(this.model.textEdits[k]).length) set.add(Number(k)); });
+        this.model.strokes.forEach(s => set.add(s.page));
+        this.model.items.forEach(i => set.add(i.page));
+        return [...set].filter(i => i >= 0 && i < this.numPages).sort((a, b) => a - b);
+    }
+
+    async exportPdf() {
+        this.blurActive();
+        this.flushCommit();
+        if (!this.pdfBytes) { this.toast('אין מסמך טעון לייצוא', 'warn'); return; }
+        const rebuild = !this.editable.ok;
+        if (rebuild && !confirm(`${this.editable.reason}. הייצוא יבנה קובץ חדש שבו כל העמודים הם תמונות (הטקסט לא יהיה ניתן לבחירה). להמשיך?`)) return;
+        await this.runExclusive('מייצא PDF...', async () => {
+            const { PDFDocument, pushGraphicsState, popGraphicsState, concatTransformationMatrix } = PDFLib;
+            const secure = $('exportSecure').checked;
+            const out = rebuild ? await PDFDocument.create() : await PDFDocument.load(this.pdfBytes, { updateMetadata: false });
+            const fonts = new ExportFonts(out, this.fonts);
+            const pages = rebuild ? Array.from({ length: this.numPages }, (_, i) => i) : this.pagesToProcess();
+
+            for (let n = 0; n < pages.length; n++) {
+                const idx = pages[n];
+                this.setBusyText(`מייצא עמוד ${idx + 1} (${n + 1}/${pages.length})...`);
+                const pjs = await this.pdfDoc.getPage(idx + 1);
+                const vp = pjs.getViewport({ scale: 1 });
+                const H = vp.height;
+                const edits = Object.values(this.model.textEdits[idx] || {});
+                const strokes = this.model.strokes.filter(s => s.page === idx);
+                const items = this.model.items.filter(i => i.page === idx);
+                const hasBlackout = items.some(i => i.kind === 'blackout');
+                const flatten = rebuild || hasBlackout || (secure && (edits.length || strokes.length));
+
+                let page, matrix;
+                if (flatten) {
+                    // שיטוח: העמוד הופך לתמונה — הטקסט הישן מתחת להשחרה/עריכה נמחק באמת מהקובץ
+                    const k = Math.min(CFG.FLATTEN_DPI / 72, Math.sqrt(25e6 / (vp.width * vp.height)));
+                    const canvas = await this.renderPageToCanvas(pjs, k, idx);
+                    const ctx = canvas.getContext('2d');
+                    for (const e of edits) {
+                        const r = this.maskRect(e);
+                        ctx.fillStyle = safeHex(e.paper, '#ffffff');
+                        ctx.fillRect(r[0] * k, r[1] * k, (r[2] - r[0]) * k, (r[3] - r[1]) * k);
+                    }
+                    ctx.fillStyle = '#000';
+                    for (const it of items) if (it.kind === 'blackout') ctx.fillRect(it.rect[0] * k, it.rect[1] * k, (it.rect[2] - it.rect[0]) * k, (it.rect[3] - it.rect[1]) * k);
+                    const img = await out.embedJpg(await canvasToBytes(canvas, 'image/jpeg', 0.92));
+                    if (rebuild) page = out.addPage([vp.width, H]);
+                    else { page = out.insertPage(idx, [vp.width, H]); out.removePage(idx + 1); }
+                    page.drawImage(img, { x: 0, y: 0, width: vp.width, height: H });
+                    matrix = [1, 0, 0, 1, 0, 0];
+                } else {
+                    page = out.getPage(idx);
+                    // עוטפים את התוכן המקורי ב-q/Q כדי שמצב גרפי "דולף" לא יעקם את הציורים שלנו
+                    const ctxPdf = out.context;
+                    const start = ctxPdf.register(ctxPdf.contentStream([pushGraphicsState()]));
+                    const end = ctxPdf.register(ctxPdf.contentStream([popGraphicsState()]));
+                    page.node.wrapContentStreams(start, end);
+                    // מטריצה ממרחב התצוגה (y כלפי מעלה) למרחב המשתמש של ה-PDF — מטפל בסיבוב ו-CropBox
+                    const [a, b, c, d, e, f] = vp.transform;
+                    matrix = invertMatrix([a, -b, c, -d, e, H - f]);
+                }
+                page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix));
+
+                // 1. טלאי מחק-קסם (רק פיקסלי המשיכה, עם שקיפות — הווקטורים מסביב נשמרים)
+                if (!flatten && strokes.length) {
+                    const k = Math.min(CFG.EXPORT_SCALE, Math.sqrt(25e6 / (vp.width * vp.height)));
+                    const canvas = await this.renderPageToCanvas(pjs, k, idx);
+                    for (const s of strokes) {
+                        const bb = strokeBBox(s).map((v, i) => clamp(v, 0, i % 2 ? H : vp.width));
+                        const cw = Math.max(1, Math.ceil((bb[2] - bb[0]) * k)), chh = Math.max(1, Math.ceil((bb[3] - bb[1]) * k));
+                        const crop = document.createElement('canvas');
+                        crop.width = cw; crop.height = chh;
+                        const cc = crop.getContext('2d');
+                        cc.drawImage(canvas, bb[0] * k, bb[1] * k, cw, chh, 0, 0, cw, chh);
+                        cc.globalCompositeOperation = 'destination-in';
+                        cc.beginPath();
+                        const r = s.r * k + 1;
+                        const step = Math.max(1, r * 0.35);
+                        const addCircle = (x, y) => { const px = (x - bb[0]) * k, py = (y - bb[1]) * k; cc.moveTo(px + r, py); cc.arc(px, py, r, 0, Math.PI * 2); };
+                        addCircle(s.pts[0][0], s.pts[0][1]);
+                        for (let i = 1; i < s.pts.length; i++) {
+                            const [ax, ay] = s.pts[i - 1], [bx, by] = s.pts[i];
+                            const steps = Math.max(1, Math.ceil(Math.hypot((bx - ax) * k, (by - ay) * k) / step));
+                            for (let t = 1; t <= steps; t++) addCircle(ax + (bx - ax) * t / steps, ay + (by - ay) * t / steps);
+                        }
+                        cc.fill();
+                        const png = await out.embedPng(await canvasToBytes(crop, 'image/png'));
+                        page.drawImage(png, { x: bb[0], y: H - bb[1] - chh / k, width: cw / k, height: chh / k });
+                    }
+                }
+
+                // 2. החלפות טקסט וקטוריות
+                for (const e of edits) {
+                    const ink = e.customInk || e.ink;
+                    const prep = await this.prepareText(fonts, e.text, e.fontSize, e.family, e.bold, firstStrongRtl(e.text, e.isRtl), ink);
+                    const { x, ratio } = this.computePlacement(e, prep.width);
+                    const m = this.maskRect(e);
+                    const paper = hexToPdfRgb(e.paper);
+                    if (!flatten) page.drawRectangle({ x: m[0], y: H - m[3], width: m[2] - m[0], height: m[3] - m[1], color: paper });
+                    const newW = prep.width * ratio;
+                    if (x < m[0] || x + newW > m[2] || e.fontSize > e.origFontSize) {
+                        const top = e.baseline - e.fontSize * CFG.MASK_TOP, bottom = e.baseline + e.fontSize * CFG.MASK_BOTTOM;
+                        page.drawRectangle({ x: x - 0.6, y: H - bottom, width: newW + 1.2, height: bottom - top, color: paper });
+                    }
+                    if (e.text.trim()) await this.drawPrepared(out, page, prep, x, H - e.baseline, e.fontSize, ink, ratio);
+                }
+
+                // 3. אובייקטים ממוקמים
+                for (const it of items) {
+                    const [x0, y0, x1, y1] = it.rect;
+                    const w = x1 - x0, h = y1 - y0;
+                    if (TEXT_KINDS.has(it.kind)) {
+                        const text = (it.text || '').trim();
+                        if (!text) continue;
+                        const fontCss = cssFont(it.family || 'sans');
+                        const br = this.baselineRatio(fontCss, !!it.bold, CFG.ITEM_LINE_HEIGHT);
+                        const isRtl = HEB_RE.test(text);
+                        const prep = await this.prepareText(fonts, it.text, it.fontSize, it.family || 'sans', !!it.bold, isRtl, it.color);
+                        // בתצוגה טקסט RTL מיושר לימין בתוך התיבה, ולכן מעגנים לפי קצה ימין
+                        const el = this.pageIdx === idx ? this.dom.objects.querySelector(`[data-id="${it.id}"]`) : null;
+                        const boxW = el ? el.offsetWidth / this.scale - 2 * CFG.ITEM_PAD_X : prep.width;
+                        const tx = isRtl ? x0 + CFG.ITEM_PAD_X + Math.max(boxW, prep.width) - prep.width : x0 + CFG.ITEM_PAD_X;
+                        const baseline = y0 + CFG.ITEM_PAD_Y + br * it.fontSize;
+                        await this.drawPrepared(out, page, prep, tx, H - baseline, it.fontSize, it.color);
+                    } else if (it.kind === 'check') {
+                        const col = hexToPdfRgb(it.color || '#059669');
+                        const P = (px, py) => ({ x: x0 + (px / 24) * w, y: H - (y0 + (py / 24) * h) });
+                        const thickness = Math.max(1, (3 / 24) * Math.min(w, h));
+                        const opts = { thickness, color: col, lineCap: PDFLib.LineCapStyle.Round };
+                        page.drawLine({ start: P(4, 12.5), end: P(9, 17.5), ...opts });
+                        page.drawLine({ start: P(9, 17.5), end: P(20, 6.5), ...opts });
+                    } else if (it.kind === 'circle') {
+                        page.drawEllipse({ x: x0 + w / 2, y: H - (y0 + h / 2), xScale: w / 2, yScale: h / 2, borderWidth: 1.5, borderColor: hexToPdfRgb(it.color || '#2563eb') });
+                    } else if (it.kind === 'highlight') {
+                        const opt = { x: x0, y: H - y1, width: w, height: h, color: PDFLib.rgb(0.99, 0.88, 0.28), opacity: 0.4 };
+                        if (PDFLib.BlendMode) opt.blendMode = PDFLib.BlendMode.Multiply;
+                        page.drawRectangle(opt);
+                    } else if (it.kind === 'blackout') {
+                        page.drawRectangle({ x: x0, y: H - y1, width: w, height: h, color: PDFLib.rgb(0, 0, 0) });
+                    } else if (it.assetId && this.assets.has(it.assetId)) {
+                        const a = this.assets.get(it.assetId);
+                        const img = a.mime === 'image/jpeg' ? await out.embedJpg(a.bytes) : await out.embedPng(a.bytes);
+                        page.drawImage(img, { x: x0, y: H - y1, width: w, height: h });
+                    }
+                }
+                page.pushOperators(popGraphicsState());
+            }
+
+            this.setBusyText('שומר קובץ...');
+            const bytes = await out.save();
+            const fileName = this.fileName.replace(/\.[^.]+$/, '') + '_edited.pdf';
+            this.download(bytes, fileName);
+            this.savedKey = this.history[this.histIdx]?.ckey ?? null;
+            this.toast(`הקובץ "${fileName}" הורד בהצלחה ✅`, 'success');
+        });
+    }
+
+    download(bytes, fileName) {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+    }
+
+    /* -------------------- כלים ואירועים -------------------- */
+    blurActive(commit = true) {
+        const a = document.activeElement;
+        if (a && a !== document.body && (a.classList?.contains('pdf-span-node') || a.classList?.contains('pt-edit'))) a.blur();
+        if (commit) this.flushCommit();
+    }
+
+    setTool(tool) {
+        this.tool = tool;
+        document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+        const isEraser = tool === 'magic-eraser';
+        this.dom.page.classList.toggle('mode-erase', isEraser);
+        this.dom.page.classList.toggle('mode-place', PLACE_TOOLS.has(tool));
+        $('eraserSettingsPanel').classList.toggle('hidden', !isEraser);
+        if (!isEraser) this.dom.cursor.style.display = 'none';
+        if (tool === 'signature') this.openSignatureModal();
+        if (tool !== 'text-edit') this.blurActive();
+    }
+
+    bindEvents() {
+        const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+        const guard = (fn) => (...args) => { Promise.resolve(fn(...args)).catch(err => { console.error(err); this.toast(this.errorMessage(err), 'error'); }); };
+
+        document.querySelectorAll('.tool-btn').forEach(btn => btn.addEventListener('click', () => this.setTool(btn.dataset.tool)));
+
+        on('brushSizeSlider', 'input', (e) => {
+            this.brushSize = parseInt(e.target.value, 10) || 18;
+            $('brushSizeLabel').textContent = `${this.brushSize}px`;
+        });
+
+        // מחק קסם — Pointer Events עם capture (עובד גם במגע וגם כשהעכבר יוצא מהקנבס)
+        const er = this.dom.eraser;
+        er.addEventListener('pointerdown', (e) => this.onEraserDown(e));
+        er.addEventListener('pointermove', (e) => this.onEraserMove(e));
+        er.addEventListener('pointerup', () => this.onEraserUp());
+        er.addEventListener('pointercancel', () => this.onEraserUp());
+        er.addEventListener('pointerleave', () => { if (!this.stroke) this.dom.cursor.style.display = 'none'; });
+
+        // שכבת טקסט — האזנה מואצלת אחת במקום מאזינים לכל שדה
+        const tl = this.dom.textLayer;
+        tl.addEventListener('focusin', (e) => { const el = e.target.closest('.pdf-span-node'); if (el) this.onSpanFocus(el); });
+        tl.addEventListener('focusout', () => this.flushCommit());
+        tl.addEventListener('input', (e) => { const el = e.target.closest('.pdf-span-node'); if (el) this.onSpanInput(el); });
+        const plainKeys = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.target.blur(); } };
+        const plainPaste = (e) => {
+            e.preventDefault();
+            const text = (e.clipboardData || window.clipboardData).getData('text/plain').replace(/[\r\n]+/g, ' ');
+            if (!document.execCommand('insertText', false, text)) {
+                const sel = window.getSelection();
+                if (sel.rangeCount) { sel.deleteFromDocument(); sel.getRangeAt(0).insertNode(document.createTextNode(text)); sel.collapseToEnd(); }
+                e.target.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        };
+        tl.addEventListener('keydown', plainKeys);
+        tl.addEventListener('paste', plainPaste);
+        tl.addEventListener('drop', (e) => e.preventDefault());
+
+        // אובייקטים ממוקמים
+        const ob = this.dom.objects;
+        ob.addEventListener('pointerdown', (e) => this.onItemPointerDown(e));
+        ob.addEventListener('pointermove', (e) => this.onItemPointerMove(e));
+        ob.addEventListener('pointerup', (e) => this.onItemPointerUp(e));
+        ob.addEventListener('pointercancel', (e) => this.onItemPointerUp(e));
+        const itemOf = (target) => {
+            const ed = target.closest && target.closest('.pt-edit');
+            const el = ed && ed.closest('.placed-item');
+            return el ? { ed, el, it: this.model.items.find(i => i.id === el.dataset.id) } : {};
+        };
+        ob.addEventListener('keydown', (e) => { if (e.target.closest('.pt-edit')) plainKeys(e); });
+        ob.addEventListener('paste', (e) => { if (e.target.closest('.pt-edit')) plainPaste(e); });
+        ob.addEventListener('input', (e) => {
+            const { ed, it } = itemOf(e.target);
+            if (!it) return;
+            it.text = ed.textContent.replace(/[\r\n]+/g, ' ');
+            ed.dir = HEB_RE.test(it.text) ? 'rtl' : 'ltr';
+            this.scheduleCommit();
+        });
+        ob.addEventListener('focusin', (e) => {
+            const { el } = itemOf(e.target);
+            if (el) { this.selectSpan(null); this.selectItem(el.dataset.id); }
+        });
+        ob.addEventListener('focusout', (e) => {
+            const { it } = itemOf(e.target);
+            if (it && !it.text.trim()) { this.removeItem(it.id); return; }
+            this.flushCommit();
+        });
+
+        // preventDefault ב-pointerdown לא מונע שינוי פוקוס/בחירה — חוסמים גם ב-mousedown
+        ob.addEventListener('mousedown', (e) => {
+            const el = e.target.closest('.placed-item');
+            if (el && !el.contains(document.activeElement)) e.preventDefault();
+        });
+
+        // דף: כלי מיקום / ביטול בחירה
+        const pg = this.dom.page;
+        pg.addEventListener('mousedown', (e) => {
+            if (this.swallowMouseDown || this.tool === 'magic-eraser') e.preventDefault();
+            this.swallowMouseDown = false;
+        });
+        pg.addEventListener('pointerdown', (e) => this.onPagePointerDown(e));
+        pg.addEventListener('pointermove', (e) => this.onPagePointerMove(e));
+        pg.addEventListener('pointerup', (e) => this.onPagePointerUp(e));
+        pg.addEventListener('pointercancel', (e) => { if (this.drawState) { this.drawState.el.remove(); this.drawState = null; } });
+
+        // סרגל הקשר — לא מוציא פוקוס מהשדה בעת לחיצה על כפתור
+        $('contextToolbar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+        document.querySelectorAll('.align-btn').forEach(btn => btn.addEventListener('click', () => {
+            if (this.selectedTextItem()) return;
+            this.applyToSelection((edit) => { edit.align = btn.dataset.align; }, { commitNow: true });
+        }));
+        on('ctxFontSize', 'input', (e) => {
+            const pt = parseFloat(e.target.value);
+            if (!Number.isFinite(pt) || pt < 4 || pt > 96) return;
+            this.applyToSelection((edit, item) => { (edit || item).fontSize = round2(pt); });
+        });
+        on('ctxFontFamily', 'change', (e) => this.applyToSelection((edit, item) => { (edit || item).family = e.target.value; }, { commitNow: true }));
+        on('ctxBoldBtn', 'click', () => this.applyToSelection((edit, item) => { const t = edit || item; t.bold = !t.bold; }, { commitNow: true }));
+        on('ctxTextColor', 'input', (e) => this.applyToSelection((edit, item) => {
+            if (edit) edit.customInk = safeHex(e.target.value); else item.color = safeHex(e.target.value);
+        }));
+        on('ctxResetColor', 'click', () => this.applyToSelection((edit, item) => {
+            if (edit) { edit.customInk = null; $('ctxTextColor').value = safeHex(edit.ink); } else item.color = '#111827';
+        }, { commitNow: true }));
+        on('ctxBgColor', 'input', (e) => {
+            if (this.selectedTextItem()) return;
+            this.applyToSelection((edit) => { edit.paper = safeHex(e.target.value, '#ffffff'); });
+        });
+        on('ctxResetField', 'click', () => this.resetSelectedField());
+
+        // ניווט וזום
+        on('btnZoomIn', 'click', () => this.zoomStep(1));
+        on('btnZoomOut', 'click', () => this.zoomStep(-1));
+        on('btnZoomFit', 'click', () => this.zoomFit());
+        on('btnPrevPage', 'click', () => this.goToPage(this.currentPage - 1));
+        on('btnNextPage', 'click', () => this.goToPage(this.currentPage + 1));
+        this.dom.viewport.addEventListener('wheel', (e) => {
+            if (!(e.ctrlKey || e.metaKey)) return;
+            e.preventDefault();
+            clearTimeout(this.wheelTimer);
+            this.wheelTimer = setTimeout(() => this.zoomStep(e.deltaY < 0 ? 1 : -1), 60);
+        }, { passive: false });
+
+        // קבצים
+        on('pdfUploadInput', 'change', guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; await this.openFile(f); }));
+        on('pdfMergeInput', 'change', guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; await this.mergePdf(f); }));
+        on('imageStampInput', 'change', guard(async (e) => { const f = e.target.files[0]; e.target.value = ''; await this.insertImageStamp(f); }));
+        const vpEl = this.dom.viewport;
+        vpEl.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+        vpEl.addEventListener('drop', guard(async (e) => {
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            e.preventDefault();
+            await this.openFile(file);
+        }));
+
+        // עמודים
+        on('btnTogglePages', 'click', () => {
+            const panel = this.dom.pagesPanel;
+            panel.classList.toggle('hidden');
+            if (!panel.classList.contains('hidden') && this.thumbsStale) this.renderThumbnails();
+        });
+        on('btnClosePages', 'click', () => this.dom.pagesPanel.classList.add('hidden'));
+        this.dom.thumbs.addEventListener('click', guard(async (e) => {
+            const card = e.target.closest('.thumb-card');
+            if (!card) return;
+            const p = Number(card.dataset.page);
+            const btn = e.target.closest('button[data-op]');
+            if (btn) { if (!btn.disabled) await this.pageOp(btn.dataset.op, p); return; }
+            await this.goToPage(p);
+        }));
+
+        // פעולות ראשיות
+        on('btnAutoDetect', 'click', () => this.runLocalAIFieldDetection());
+        on('btnWordMergeLines', 'click', () => this.toggleMergeLines());
+        on('btnRunOcr', 'click', () => this.pdfDoc && this.runOcr(this.pageIdx, { auto: false }));
+        on('btnUndo', 'click', guard(() => this.undo()));
+        on('btnRedo', 'click', guard(() => this.redo()));
+        on('btnExportPdf', 'click', guard(() => this.exportPdf()));
+
+        // קיצורי מקלדת
+        document.addEventListener('keydown', guard(async (e) => {
+            const mod = e.ctrlKey || e.metaKey;
+            const editing = isEditableEl(document.activeElement);
+            const key = e.key.toLowerCase();
+            if (!$('signatureModal').classList.contains('hidden')) {
+                if (e.key === 'Escape') this.closeSignatureModal();
+                return;
+            }
+            if (mod && key === 's') { e.preventDefault(); await this.exportPdf(); return; }
+            if (mod && (key === '=' || key === '+')) { e.preventDefault(); this.zoomStep(1); return; }
+            if (mod && key === '-') { e.preventDefault(); this.zoomStep(-1); return; }
+            if (editing) return; // undo מקומי של הדפדפן בתוך שדה
+            if (mod && key === 'z') { e.preventDefault(); await (e.shiftKey ? this.redo() : this.undo()); return; }
+            if (mod && key === 'y') { e.preventDefault(); await this.redo(); return; }
+            if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectedItemId) { e.preventDefault(); this.removeItem(this.selectedItemId); return; }
+            if (e.key === 'Escape') { this.selectItem(null); this.selectSpan(null); this.setTool('text-edit'); return; }
+            if (e.key === 'PageDown') { e.preventDefault(); await this.goToPage(this.currentPage + 1); }
+            if (e.key === 'PageUp') { e.preventDefault(); await this.goToPage(this.currentPage - 1); }
+        }));
+
+        // אזהרה לפני סגירה עם שינויים שלא יוצאו
+        window.addEventListener('beforeunload', (e) => {
+            this.flushCommit();
+            if (this.isDirty()) { e.preventDefault(); e.returnValue = ''; }
+        });
+
+        // כשגופני התצוגה נטענים — מחשבים מחדש מיקומי baseline
+        if (document.fonts && document.fonts.addEventListener) {
+            document.fonts.addEventListener('loadingdone', () => {
+                clearTimeout(this.fontTimer);
+                this.fontTimer = setTimeout(() => {
+                    this.baselineCache.clear();
+                    if (document.activeElement?.closest?.('#pageContainer')) return;
+                    this.spanIndex.forEach(entry => this.layoutSpan(entry));
+                    this.renderItems();
+                }, 100);
+            });
+        }
+    }
+
+    toast(msg, type = 'info', ms = 3500) {
+        const banner = $('toastBanner');
+        const icon = $('toastIcon');
+        const icons = {
+            info: 'fa-solid fa-circle-info text-sky-300', success: 'fa-solid fa-circle-check text-emerald-400',
+            warn: 'fa-solid fa-triangle-exclamation text-amber-300', error: 'fa-solid fa-circle-xmark text-red-400'
+        };
+        icon.className = icons[type] || icons.info;
+        $('toastText').textContent = msg;
+        banner.classList.remove('opacity-0');
+        clearTimeout(this.toastTimer);
+        this.toastTimer = setTimeout(() => banner.classList.add('opacity-0'), type === 'error' ? Math.max(ms, 6000) : ms);
+    }
+}
+
+/* =====================================================================
+ * אתחול
+ * ===================================================================== */
+function fatal(msg) {
+    $('fatalText').textContent = msg;
+    $('fatalBanner').classList.remove('hidden');
+}
+
+async function boot() {
+    const started = Date.now();
+    while (typeof window.pdfjsLib === 'undefined' || typeof window.PDFLib === 'undefined') {
+        if (Date.now() - started > CFG.LIB_WAIT_MS) {
+            fatal('ספריות ה-PDF לא נטענו. בדוק את חיבור האינטרנט או חוסם פרסומות/רשת ארגונית, ונסה שוב.');
+            return;
+        }
+        await sleep(100);
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'build/pdf.worker.min.js';
+    if (typeof window.fontkit === 'undefined') console.warn('fontkit לא נטען — עברית תיוצא כתמונה במקום וקטור');
+    window.studio = new PdfStudio();
+}
+
+window.addEventListener('error', (e) => { console.error('Uncaught:', e.error || e.message); });
+window.addEventListener('unhandledrejection', (e) => {
+    console.error('Unhandled rejection:', e.reason);
+    if (window.studio) window.studio.toast('שגיאה: ' + window.studio.errorMessage(e.reason), 'error');
+});
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+})();
+</script>
+</body>
+</html>
