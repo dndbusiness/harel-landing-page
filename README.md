@@ -18,6 +18,7 @@ contact.html        צור קשר
 404.html            דף שגיאה
 robots.txt, sitemap.xml
 assets/             style.css, site.js, לוגו, תמונות, favicon
+pdf-editor/         כלי PDF Smart Editor: קובץ אחד, נוצר אוטומטית
 webinar/            דף הנחיתה המקורי של הוובינר (נשמר כפי שהיה)
 build/              המחולל שכותב את קבצי ה-HTML
 design/             קנבס העיצוב שממנו נבנה האתר
@@ -35,6 +36,21 @@ python3 build/check_site.py     # קישורים שבורים, גלישה, תפ�
 ```
 
 `assets/style.css` ו-`assets/site.js` נכתבים ידנית ואינם נוצרים אוטומטית.
+
+## PDF Smart Editor
+
+`pdf-editor/index.html` מחליף ערכים ב-PDF לפי טבלת Excel עם עמודת ערך ישן ועמודת ערך חדש.
+הקובץ עצמאי: אפשר לפתוח אותו בלחיצה כפולה, בלי אינטרנט, והמסמכים לא נשלחים לשום מקום.
+הוא לא מקושר מהאתר ומסומן `noindex`, אבל אחרי פרסום הוא נגיש לכל מי שיש לו הכתובת.
+
+המקור ב-`build/pdf-editor/src/`. אחרי שינוי:
+
+```bash
+cd build/pdf-editor && npm ci && npm run build && npm test
+```
+
+הבדיקה דורשת `playwright`, ‏`pdftotext` ו-LibreOffice. רכיבים: PDFium ו-pdf-lib ‏(MIT),
+SheetJS ‏(Apache 2.0) וגופני Liberation ‏(OFL, ראו `build/pdf-editor/fonts/LICENSE.txt`).
 
 ## מה מחובר
 
