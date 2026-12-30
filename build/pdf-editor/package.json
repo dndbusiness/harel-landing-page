@@ -1,0 +1,14 @@
+{
+  "name": "pdf-smart-editor",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "test": "node test.mjs" },
+  "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
+    "@pdf-lib/fontkit": "1.1.1",
+    "bidi-js": "1.0.3",
+    "pdf-lib": "1.17.1",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": { "esbuild": "0.25.0" }
+}

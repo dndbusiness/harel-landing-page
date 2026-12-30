@@ -3,3 +3,5 @@ build/*.log
 design/shots/
 design/har-el-financing-site.html
 __pycache__/
+node_modules/
+build/pdf-editor/shots/

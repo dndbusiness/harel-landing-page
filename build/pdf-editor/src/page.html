@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PDF Smart Editor</title>
+<style>
+:root{--navy:#102b36;--teal:#08786f;--bright:#20a99d;--bg:#f4f7f8;--line:#dce5e8;--mute:#5b7078}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:#18313a;line-height:1.5}
+.wrap{max-width:1050px;margin:auto;padding:28px 18px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+.brand{font-size:23px;font-weight:800;color:var(--navy)}.brand span{color:var(--teal)}
+.tag{font-size:12px;background:#e3f5f2;color:var(--teal);padding:7px 12px;border-radius:30px}
+.hero{background:var(--navy);color:#fff;padding:28px;border-radius:18px;margin-bottom:18px}
+.hero h1{margin:0 0 8px;font-size:26px}.hero p{margin:0;color:#c8d8dc}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}
+.full{grid-column:1/-1}.card h2{font-size:17px;margin:0 0 12px}
+.upload{display:block;border:1.5px dashed #a9bec4;background:#fbfdfd;border-radius:12px;padding:22px;text-align:center;cursor:pointer}
+.upload:hover,.upload.over,.upload:focus-within{border-color:var(--bright);background:#f0faf8}
+.upload input{position:absolute;opacity:0;width:1px;height:1px}
+.muted{color:var(--mute);font-size:13px}.filename{font-size:13px;color:var(--teal);margin-top:8px;word-break:break-all}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.cols select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:14px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+button{border:0;border-radius:10px;padding:12px 18px;font:inherit;font-weight:700;cursor:pointer;background:var(--teal);color:#fff}
+button.secondary{background:#eaf0f2;color:#24414a}button.link{background:none;color:var(--teal);padding:8px 0;font-size:13px;text-decoration:underline}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--bright);outline-offset:2px}
+.status{margin-top:16px;padding:13px;border-radius:10px;background:#eef4f5;font-size:14px;white-space:pre-line}
+.status.good{background:#e9f7f1;color:#176346}.status.warn{background:#fff6e4;color:#6f4d0c}.status.error{background:#fff0ef;color:#9a302a}
+.rule{border-top:1px solid var(--line);padding:14px 0}
+.pair{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.pair del{color:#9a302a}.pair ins{color:#176346;text-decoration:none;font-weight:700}
+.pill{font-size:12px;border-radius:20px;padding:3px 10px;background:#edf4f5;color:#3d555e;margin-inline-start:auto}
+.pill.bad{background:#fff0ef;color:#9a302a}.pill.warn{background:#fff6e4;color:#6f4d0c}
+.hit{display:flex;gap:10px;align-items:baseline;font-size:14px;padding:5px 0;cursor:pointer}
+.hit input{accent-color:var(--teal);width:16px;height:16px;flex:none;position:relative;top:3px}
+.hit .where{color:var(--mute);font-size:12px;flex:none}.hit .why{color:#6f4d0c;font-size:12px;flex:none}
+.hit bdi{min-width:0;overflow-wrap:anywhere}
+.hits{margin-top:6px;max-height:300px;overflow:auto}
+.pages{margin-top:16px}.pageview{margin-bottom:22px}.pageview h3{font-size:14px;margin:0 0 8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two figure{margin:0;min-width:0}
+.two figcaption{font-size:12px;color:var(--mute);margin-bottom:4px}
+canvas{width:100%;height:auto;display:block;border:1px solid var(--line)}
+.footer{font-size:12px;color:var(--mute);margin-top:18px}.hidden{display:none!important}
+@media(max-width:700px){.grid,.cols{grid-template-columns:1fr}.two{grid-template-columns:1fr}.hit{flex-wrap:wrap}}
+</style></head><body><div class="wrap">
+<div class="head"><div class="brand" dir="ltr">PDF <span>Smart</span> Editor</div><div class="tag">הקבצים לא עוזבים את המחשב</div></div>
+<section class="hero"><h1>מעדכנים PDF לפי Excel</h1><p>ב-Excel יש עמודה עם הערך הישן ועמודה עם הערך החדש. בודקים מה יוחלף, רואים לפני ואחרי, ומורידים עותק. קובץ המקור לא משתנה.</p></section>
+<div class="grid">
+<div class="card"><h2>1. מסמך מקור (PDF)</h2><label class="upload"><input id="pdf" type="file" accept="application/pdf,.pdf"><b>בחירת קובץ PDF</b><div class="muted">מסמך עם טקסט שאפשר לסמן, לא סריקה</div><div id="pdfname" class="filename">לא נבחר קובץ</div></label></div>
+<div class="card"><h2>2. טבלת החלפות (Excel)</h2><label class="upload"><input id="xlsx" type="file" accept=".xlsx,.xls,.csv"><b>בחירת קובץ Excel</b><div class="muted">עמודה לערך ישן ועמודה לערך חדש</div><div id="xlsname" class="filename">לא נבחר קובץ</div></label>
+<button id="sample" class="link" type="button">הורדת קובץ Excel לדוגמה</button></div>
+<div class="card full"><h2>3. מה יוחלף</h2>
+<div id="cols" class="cols hidden">
+<label class="muted">גיליון<select id="sheet"></select></label>
+<label class="muted">עמודת הערך הישן<select id="oldcol"></select></label>
+<label class="muted">עמודת הערך החדש<select id="newcol"></select></label></div>
+<div class="actions"><button id="analyze" type="button" disabled>חיפוש הערכים במסמך</button><button id="reset" type="button" class="secondary">ניקוי</button></div>
+<div id="status" class="status" role="status">יש לבחור קובץ PDF וקובץ Excel.</div><div id="rules"></div></div>
+<div id="step4" class="card full hidden"><h2>4. לפני ואחרי</h2>
+<div class="actions"><button id="build" type="button">הכנת המסמך המעודכן</button><button id="download" type="button" class="hidden">הורדת ה-PDF</button></div>
+<div id="result" class="status hidden" role="status"></div><div id="pages" class="pages"></div></div>
+</div>
+<div class="footer">הטקסט הישן נמחק מתוכן הדף ולא רק מכוסה. הטקסט החדש נכתב בגופן דומה, לא תמיד זהה למקור. סריקות, שדות טופס, מאפייני הקובץ וטקסט אלכסוני אינם מתעדכנים. יש לעבור על המסמך לפני שימוש רשמי.</div>
+</div>
+<!--ASSETS-->
+<script>/*APP*/</script></body></html>
